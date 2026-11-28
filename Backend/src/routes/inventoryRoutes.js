@@ -449,6 +449,35 @@ router.delete('/inventory/ingredients/:id', ...guard, wrap(async (req, res) => {
       [ing.id]
     );
     if (open.rows.length > 0) throw new HttpError(409, `"${ing.name}" is reserved by open orders.`, 'IN_USE');
+    /*
+     * Purchase order lines reference the item with ON DELETE CASCADE, so deleting it would take
+     * its lines off orders that are still open. That silently rewrites the order: the receive
+     * route decides FULLY_RECEIVED by asking whether any line still has
+     * received_quantity < ordered_quantity, so dropping the outstanding line can flip a part-
+     * delivered order to fully received. Refuse instead, the way recipes above do.
+     *
+     * Only orders that are still open count. An item whose orders are all cancelled or fully
+     * received stays deletable, so this cannot make purchased items undeletable forever.
+     */
+    const openPos = await client.query(
+      `SELECT DISTINCT po.po_number
+         FROM inventory_purchase_order_items poi
+         JOIN inventory_purchase_orders po ON po.id = poi.purchase_order_id
+        WHERE poi.ingredient_id = $1
+          AND po.status IN ('PENDING', 'PARTIALLY_RECEIVED')
+        ORDER BY po.po_number
+        LIMIT 5`,
+      [ing.id]
+    );
+    if (openPos.rows.length > 0) {
+      throw new HttpError(
+        409,
+        `"${ing.name}" is on open purchase ${openPos.rows.length === 1 ? 'order' : 'orders'} (${openPos.rows
+          .map((r) => r.po_number)
+          .join(', ')}). Receive or cancel ${openPos.rows.length === 1 ? 'it' : 'them'} first.`,
+        'IN_USE'
+      );
+    }
     await client.query(`DELETE FROM inventory_ingredients WHERE id = $1`, [ing.id]);
     return ing.id;
   });

@@ -1,5 +1,13 @@
 import React, { useState, useMemo } from 'react'
 import type { Ingredient, PurchaseOrder, StockTransaction, InventoryItemType } from './inventoryTypes'
+import type { ToastMessage } from './InventoryToast'
+import {
+  buildReportCsv,
+  downloadCsv,
+  printReportArea,
+  reportFilename,
+  type ReportSheet,
+} from './reportExport'
 import {
   Button,
   Card,
@@ -8,6 +16,8 @@ import {
   Segmented,
   StockStatusBadge,
   TypeBadge,
+  Select,
+  formatDate,
   formatQty,
 } from './ui'
 
@@ -23,18 +33,27 @@ const Metric: React.FC<{ label: string; value: string; note?: string; tone?: 'da
 
 const HORIZON_LABEL = { TODAY: 'today', WEEK: 'the last 7 days', MONTH: 'the last 30 days', YEAR: 'this year' } as const
 
+const REPORT_LABEL = {
+  CONSUMPTION: 'Usage',
+  PURCHASING: 'Purchasing',
+  WASTE: 'Waste',
+  REORDER: 'Reorder list',
+} as const
+
+const TYPE_FILTER_LABEL = { ALL: 'All items', FOOD: 'Food', PACKAGING: 'Packaging' } as const
+
 interface InventoryReportsTabProps {
   ingredients: Ingredient[]
   purchaseOrders: PurchaseOrder[]
   transactions: StockTransaction[]
-  onExportReport: (type: 'EXCEL' | 'PDF') => void
+  onNotify: (toast: Omit<ToastMessage, 'id'>) => void
 }
 
 export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
   ingredients,
   purchaseOrders,
   transactions,
-  onExportReport,
+  onNotify,
 }) => {
   const [activeReportSubTab, setActiveReportSubTab] = useState<
     'CONSUMPTION' | 'PURCHASING' | 'WASTE' | 'REORDER'
@@ -135,7 +154,7 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
     }))
   }, [dateHorizon, reportStart, consumptionTransactions])
 
-  const topConsumedItems = useMemo(() => {
+  const consumedRanking = useMemo(() => {
     const totals = new Map<
       string,
       {
@@ -171,10 +190,11 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
       if (current) current.quantity = Math.max(0, current.quantity - Math.abs(transaction.quantityDelta))
     })
 
-    return Array.from(totals.values())
-      .sort((a, b) => b.movementCount - a.movementCount)
-      .slice(0, 4)
+    return Array.from(totals.values()).sort((a, b) => b.movementCount - a.movementCount)
   }, [consumptionTransactions, transactions, reportStart, reportTypeFilter])
+
+  // The card shows the leaders; the export carries the whole ranking.
+  const topConsumedItems = useMemo(() => consumedRanking.slice(0, 4), [consumedRanking])
 
   // Waste transactions
   const wasteTxs = useMemo(() => {
@@ -236,6 +256,130 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
 
   const maxBucket = Math.max(...consumptionBuckets.map((b) => b.count), 1)
   const period = HORIZON_LABEL[dateHorizon]
+  const reportLabel = REPORT_LABEL[activeReportSubTab]
+
+  /**
+   * The rows for whichever sub-report is on screen, with the same filters applied.
+   *
+   * Exporting what is displayed — rather than a fixed "everything" dump — is what makes the file
+   * answerable: the period and item-type filters ride along in the metadata, so the numbers in
+   * the file can be reconciled with the screen they came from.
+   */
+  const activeSheet = useMemo((): ReportSheet => {
+    if (activeReportSubTab === 'CONSUMPTION') {
+      return {
+        title: `Inventory usage — ${period}`,
+        columns: ['Item', 'Type', 'Usage entries', 'Quantity used', 'Unit'],
+        rows: consumedRanking.map((item) => [
+          item.name,
+          item.itemType,
+          item.movementCount,
+          formatQty(item.quantity),
+          item.unit,
+        ]),
+      }
+    }
+
+    if (activeReportSubTab === 'PURCHASING') {
+      return {
+        title: `Purchasing — ${period}`,
+        columns: ['PO number', 'Supplier', 'Order date', 'Status', 'Lines', 'Item', 'Ordered', 'Received', 'Unit'],
+        rows: purchaseOrdersInPeriod.flatMap((po) =>
+          po.items.map((line) => [
+            po.poNumber,
+            po.supplierName,
+            formatDate(po.orderDate),
+            po.status.replace(/_/g, ' '),
+            po.items.length,
+            line.ingredientName,
+            formatQty(line.orderedQuantity),
+            formatQty(line.receivedQuantity),
+            line.unit,
+          ])
+        ),
+      }
+    }
+
+    if (activeReportSubTab === 'WASTE') {
+      return {
+        title: `Waste and shrinkage — ${period}`,
+        // Row-level, not the grouped view: a reason with a date and an item against it is what
+        // someone checking the stockroom can actually follow up on.
+        columns: ['Date', 'Item', 'Type', 'Quantity', 'Unit', 'Reason', 'Recorded by', 'Reference'],
+        rows: wasteTxs.map((tx) => [
+          formatDate(tx.timestamp, true),
+          tx.ingredientName,
+          tx.itemType || 'FOOD',
+          formatQty(Math.abs(tx.quantityDelta)),
+          tx.unit,
+          tx.reason?.trim() || 'No reason specified',
+          tx.performedBy,
+          tx.referenceNo,
+        ]),
+      }
+    }
+
+    return {
+      title: 'Reorder list',
+      columns: ['Item', 'Type', 'Category', 'On hand', 'Minimum', 'Suggested order', 'Unit', 'Status', 'Supplier'],
+      rows: reorderItems.map((item) => [
+        item.name,
+        item.itemType || 'FOOD',
+        item.category,
+        formatQty(item.currentStock),
+        formatQty(item.minStockLevel),
+        formatQty(item.preferredRestockQty),
+        item.baseUnit,
+        item.status.replace(/_/g, ' '),
+        item.supplierName || '',
+      ]),
+    }
+  }, [activeReportSubTab, period, consumedRanking, purchaseOrdersInPeriod, wasteTxs, reorderItems])
+
+  /** Period and filters travel with the file, so a saved export stays interpretable. */
+  const exportMeta = {
+    Report: reportLabel,
+    Period: activeReportSubTab === 'REORDER' ? 'Current stock levels' : `Covers ${period}`,
+    'Item type': TYPE_FILTER_LABEL[reportTypeFilter],
+    Location: 'Caloocan Flagship Hub',
+    Generated: formatDate(new Date().toISOString(), true),
+  }
+
+  const handleExportCsv = () => {
+    if (activeSheet.rows.length === 0) {
+      onNotify({
+        type: 'info',
+        title: 'Nothing to export',
+        description: `The ${reportLabel.toLowerCase()} report has no rows for ${
+          activeReportSubTab === 'REORDER' ? 'the current filters' : period
+        }.`,
+      })
+      return
+    }
+    const filename = reportFilename(reportLabel)
+    downloadCsv(filename, buildReportCsv(activeSheet, exportMeta))
+    onNotify({
+      type: 'success',
+      title: 'Spreadsheet downloaded',
+      description: `${filename} — ${activeSheet.rows.length} ${
+        activeSheet.rows.length === 1 ? 'row' : 'rows'
+      }. Opens in Excel or Google Sheets.`,
+    })
+  }
+
+  const handlePrint = () => {
+    if (activeSheet.rows.length === 0) {
+      onNotify({
+        type: 'info',
+        title: 'Nothing to print',
+        description: `The ${reportLabel.toLowerCase()} report has no rows for ${
+          activeReportSubTab === 'REORDER' ? 'the current filters' : period
+        }.`,
+      })
+      return
+    }
+    printReportArea()
+  }
 
   return (
     <div className="space-y-5">
@@ -245,11 +389,11 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
           <p className="inv-section-desc">Usage, purchasing, waste and reordering for {period}.</p>
         </div>
         <div className="inv-section-actions">
-          <Button variant="secondary" icon="download" onClick={() => onExportReport('EXCEL')}>
-            Export Excel
+          <Button variant="secondary" icon="download" onClick={handleExportCsv}>
+            Export CSV
           </Button>
-          <Button variant="secondary" icon="print" onClick={() => onExportReport('PDF')}>
-            Print PDF
+          <Button variant="secondary" icon="print" onClick={handlePrint}>
+            Print / Save PDF
           </Button>
         </div>
       </div>
@@ -279,20 +423,33 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
             ]}
           />
           {activeReportSubTab !== 'REORDER' && (
-            <select
-              aria-label="Period"
-              className="inv-select inv-select--sm w-auto"
+            <Select<typeof dateHorizon>
+              ariaLabel="Period"
+              size="sm"
+              className="w-auto"
               value={dateHorizon}
-              onChange={(e) => setDateHorizon(e.target.value as typeof dateHorizon)}
-            >
-              <option value="TODAY">Today</option>
-              <option value="WEEK">Last 7 days</option>
-              <option value="MONTH">Last 30 days</option>
-              <option value="YEAR">This year</option>
-            </select>
+              onChange={setDateHorizon}
+              options={[
+                { value: 'TODAY', label: 'Today' },
+                { value: 'WEEK', label: 'Last 7 days' },
+                { value: 'MONTH', label: 'Last 30 days' },
+                { value: 'YEAR', label: 'This year' },
+              ]}
+            />
           )}
         </div>
       </div>
+
+      {/* Everything inside this wrapper is what Print / Save PDF puts on paper; the toolbar and
+          filters above it are deliberately left out. See `body.inv-printing` in the stylesheet. */}
+      <div id="inv-print-area" className="space-y-5">
+        <div className="inv-print-head" aria-hidden="true">
+          <h1>Seafudz ng Bayan — {activeSheet.title}</h1>
+          <p>
+            {TYPE_FILTER_LABEL[reportTypeFilter]} · Caloocan Flagship Hub · Generated{' '}
+            {formatDate(new Date().toISOString(), true)}
+          </p>
+        </div>
 
       {activeReportSubTab === 'CONSUMPTION' && (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
@@ -491,6 +648,7 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
           </Card>
         </div>
       )}
+      </div>
     </div>
   )
 }

@@ -14,6 +14,7 @@ import {
   SearchInput,
   SectionHeader,
   Segmented,
+  Select,
   Toolbar,
   TypeBadge,
   cx,
@@ -220,36 +221,31 @@ export const StockHistoryTab: React.FC<StockHistoryTabProps> = ({
               { value: 'PACKAGING', label: 'Packaging' },
             ]}
           />
-          <select
-            aria-label="Movement type"
-            className="inv-select w-full sm:w-auto"
+          <Select<'ALL' | TransactionType>
+            ariaLabel="Movement type"
+            className="w-full sm:w-auto"
             value={selectedType}
-            onChange={(e) => {
-              setSelectedType(e.target.value as 'ALL' | TransactionType)
+            onChange={(v) => {
+              setSelectedType(v)
               setCurrentPage(1)
             }}
-          >
-            <option value="ALL">All movement types</option>
-            {FILTER_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Date range"
-            className="inv-select w-full sm:w-auto"
+            options={[{ value: 'ALL', label: 'All movement types' }, ...FILTER_OPTIONS]}
+          />
+          <Select<'ALL' | 'TODAY' | 'WEEK' | 'MONTH'>
+            ariaLabel="Date range"
+            className="w-full sm:w-auto"
             value={dateFilter}
-            onChange={(e) => {
-              setDateFilter(e.target.value as 'ALL' | 'TODAY' | 'WEEK' | 'MONTH')
+            onChange={(v) => {
+              setDateFilter(v)
               setCurrentPage(1)
             }}
-          >
-            <option value="ALL">Any date</option>
-            <option value="TODAY">Last 24 hours</option>
-            <option value="WEEK">Last 7 days</option>
-            <option value="MONTH">Last 30 days</option>
-          </select>
+            options={[
+              { value: 'ALL', label: 'Any date' },
+              { value: 'TODAY', label: 'Last 24 hours' },
+              { value: 'WEEK', label: 'Last 7 days' },
+              { value: 'MONTH', label: 'Last 30 days' },
+            ]}
+          />
         </Toolbar>
 
         {hasActiveFilters && (

@@ -163,7 +163,6 @@ export const MenuCatalogTab: React.FC<MenuCatalogTabProps> = ({
   const [sortBy, setSortBy] = useState<SortOption>('default')
   const [page, setPage] = useState(1)
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set())
-  const [isRefreshing, setIsRefreshing] = useState(false)
 
   const [inlineEditingId, setInlineEditingId] = useState<string | null>(null)
   const [inlinePriceInput, setInlinePriceInput] = useState('')
@@ -377,18 +376,6 @@ export const MenuCatalogTab: React.FC<MenuCatalogTabProps> = ({
       setPriceFilter('all')
       setRecipeFilter('all')
     })
-
-  const handleManualRefresh = async () => {
-    setIsRefreshing(true)
-    try {
-      await refreshProductImages()
-      onNotify({ type: 'success', title: 'Catalog synced', description: 'The menu now matches the server.' })
-    } catch {
-      onNotify({ type: 'error', title: 'Could not sync the catalog', description: 'Check your connection and try again.' })
-    } finally {
-      setIsRefreshing(false)
-    }
-  }
 
   /* ---------------------------------------------------- Availability & pricing */
 
@@ -1140,14 +1127,9 @@ export const MenuCatalogTab: React.FC<MenuCatalogTabProps> = ({
         title="Menu & Recipes"
         description="Dishes on the customer menu and the POS — price, availability, and the recipe that ties each one to stock. Open a dish's recipe from its row."
         actions={
-          <>
-            <Button variant="secondary" icon="refresh" loading={isRefreshing} onClick={() => void handleManualRefresh()}>
-              {isRefreshing ? 'Syncing' : 'Sync catalog'}
-            </Button>
-            <Button variant="primary" icon="plus" onClick={handleOpenAddProduct}>
-              Add dish
-            </Button>
-          </>
+          <Button variant="primary" icon="plus" onClick={handleOpenAddProduct}>
+            Add dish
+          </Button>
         }
       />
 
@@ -1308,10 +1290,10 @@ export const MenuCatalogTab: React.FC<MenuCatalogTabProps> = ({
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="secondary" icon="check" onClick={() => void handleBulkAvailability(true)}>
-                  Put on the menu
+                  Show on menu
                 </Button>
                 <Button size="sm" variant="secondary" icon="close" onClick={() => void handleBulkAvailability(false)}>
-                  Mark out of stock
+                  Hide from menu
                 </Button>
                 <Button size="sm" variant="ghost" onClick={clearSelection}>
                   Clear

@@ -52,6 +52,7 @@ export interface NavSearchProps {
   placeholder?: string
   /** Tailwind width classes for the field at each breakpoint. */
   widthClass?: string
+  className?: string
 }
 
 /** One search field for every bar that has one, so the control reads the same everywhere. */
@@ -60,9 +61,10 @@ export const NavSearch: React.FC<NavSearchProps> = ({
   onChange,
   placeholder = 'Search…',
   widthClass = 'w-full md:w-[280px] lg:w-[320px]',
+  className = '',
 }) => (
   <div
-    className={`group flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 transition-[background-color,border-color,box-shadow] duration-150 ease-out focus-within:border-orange-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-orange-500/10 ${widthClass}`}
+    className={`group flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 transition-[background-color,border-color,box-shadow] duration-150 ease-out focus-within:border-orange-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-orange-500/10 ${widthClass} ${className}`}
   >
     <svg
       className="h-4 w-4 shrink-0 text-slate-400 transition-colors group-focus-within:text-orange-500"

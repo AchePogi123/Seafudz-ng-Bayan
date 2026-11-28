@@ -25,7 +25,6 @@ import {
     Card,
     CardHeader,
     EmptyState,
-    Icon,
     IconButton,
     Pagination,
     SearchInput,
@@ -927,10 +926,9 @@ const SalesReportAdmin: React.FC = () => {
                 <NavbarAdmin />
             </div>
 
-            <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10 pt-6 space-y-6">
+            <main className="w-full px-4 sm:px-6 lg:px-10 pt-6 space-y-6">
                 <button type="button" onClick={() => navigate('/admin-dashboard')} className="inv-back cursor-pointer print:hidden">
-                    <Icon name="arrowLeft" className="h-4 w-4" />
-                    Admin dashboard
+                    Back to Dashboard
                 </button>
 
                 <div className="inv-page-header print:hidden">

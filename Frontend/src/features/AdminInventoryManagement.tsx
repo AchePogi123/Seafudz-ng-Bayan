@@ -10,7 +10,6 @@ import type {
   MeasurementUnit,
   TransactionType,
 } from './inventory/inventoryTypes'
-import InventoryConfirmModal from './inventory/InventoryConfirmModal'
 import { Icon, Button, TabSkeleton, Notice } from './inventory/ui'
 import InventoryToast, { type ToastMessage } from './inventory/InventoryToast'
 import {
@@ -176,28 +175,6 @@ export const AdminInventoryManagement: React.FC = () => {
 
   const fail = (title: string, err: unknown) =>
     addToast({ type: 'error', title, description: errorMessage(err, 'Something went wrong. Please try again.') })
-
-  // Reload baseline (official catalog + recipes)
-  const [isBaselineConfirmOpen, setIsBaselineConfirmOpen] = useState(false)
-  const handleRestoreActualBaseline = async () => {
-    setIsBaselineConfirmOpen(false)
-    try {
-      applyState(
-        await inventoryApi.replaceAll({
-          ingredients: ACTUAL_INGREDIENTS,
-          recipes: ACTUAL_RECIPES,
-          suppliers: ACTUAL_SUPPLIERS,
-        })
-      )
-      addToast({
-        type: 'success',
-        title: 'Baseline data restored',
-        description: `${ACTUAL_RECIPES.length} menu recipes, ${ACTUAL_INGREDIENTS.length} ingredients and packaging items, and standard units reloaded from official specification.`,
-      })
-    } catch (err) {
-      fail('Could not reload the baseline', err)
-    }
-  }
 
   // One-time move of edits that only existed in this browser
   const handleImportLegacy = async () => {
@@ -470,15 +447,6 @@ export const AdminInventoryManagement: React.FC = () => {
     }
   }
 
-  // --- Handlers: Reports ---
-  const handleExportReport = (type: 'EXCEL' | 'PDF') => {
-    addToast({
-      type: 'success',
-      title: `${type === 'EXCEL' ? 'Excel Spreadsheet' : 'PDF Document'} Generated`,
-      description: 'Inventory audit export compiled successfully for download.',
-    })
-  }
-
   const lowCount = ingredients.filter((i) => i.status === 'LOW_STOCK').length
   const outCount = ingredients.filter((i) => i.status === 'OUT_OF_STOCK').length
   const pendingPOs = purchaseOrders.filter((po) => po.status === 'PENDING').length
@@ -500,10 +468,9 @@ export const AdminInventoryManagement: React.FC = () => {
         <NavbarAdmin />
       </div>
 
-      <main className="admin-inventory-workspace mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10 pt-6 space-y-6">
+      <main className="admin-inventory-workspace w-full px-4 sm:px-6 lg:px-10 pt-6 space-y-6">
         <header className="space-y-5">
           <button type="button" onClick={() => navigate('/admin-dashboard')} className="inv-back cursor-pointer">
-            <Icon name="arrowLeft" className="h-4 w-4" />
             Back to Dashboard
           </button>
 
@@ -520,15 +487,6 @@ export const AdminInventoryManagement: React.FC = () => {
                 {loadState === 'ready' ? `${ingredients.length} items tracked · ${recipes.length} recipes configured` : 'Loading inventory…'}
               </p>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="refresh"
-              onClick={() => setIsBaselineConfirmOpen(true)}
-              title="Reset inventory catalog and recipes to the official baseline"
-            >
-              Reload baseline
-            </Button>
           </div>
 
           <nav className="inv-tabs no-scrollbar" aria-label="Inventory sections">
@@ -707,22 +665,12 @@ export const AdminInventoryManagement: React.FC = () => {
                 ingredients={ingredients}
                 purchaseOrders={purchaseOrders}
                 transactions={transactions}
-                onExportReport={handleExportReport}
+                onNotify={addToast}
               />
             )}
           </Suspense>
         </section>
       </main>
-
-      <InventoryConfirmModal
-        isOpen={isBaselineConfirmOpen}
-        title="Reload baseline data?"
-        message="This resets every inventory item, recipe and supplier to the official baseline values. Changes you made here will be replaced. Stock history is kept."
-        confirmText="Reload baseline"
-        isDestructive
-        onConfirm={handleRestoreActualBaseline}
-        onCancel={() => setIsBaselineConfirmOpen(false)}
-      />
 
       <InventoryToast toasts={toasts} onDismiss={dismissToast} />
     </div>

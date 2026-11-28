@@ -83,7 +83,7 @@ export const AdminCustomerView: React.FC = () => {
                 <NavbarAdmin />
             </div>
 
-            <div className="w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 space-y-6">
+            <div className="w-full px-4 sm:px-6 lg:px-10 pt-6 space-y-6">
                 {/* Page Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs gap-4">
                     <div>

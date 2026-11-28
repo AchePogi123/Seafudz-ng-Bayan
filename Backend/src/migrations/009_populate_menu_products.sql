@@ -14,6 +14,18 @@ ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   description = EXCLUDED.description;
 
+-- The insert above supplies `id` explicitly, which does NOT advance categories_id_seq: the
+-- sequence stays at 1 while max(id) is 5. Migration 015 then inserts categories WITHOUT ids,
+-- so nextval() hands out 3 and collides with 'Crabs & Shellfish' -> duplicate key on
+-- categories_pkey, which halts the whole migration chain before 016-043 (including the
+-- inventory schema in 033-042) can run. Re-point the sequence at the real maximum so any
+-- later id-less insert gets a free value. Idempotent, and a no-op on an already-migrated
+-- database (migrate.js tracks by filename, so this file is never re-read there).
+SELECT setval(
+  pg_get_serial_sequence('categories', 'id'),
+  (SELECT GREATEST(COALESCE(MAX(id), 1), 1) FROM categories)
+);
+
 -- Insert all authoritative client menu items (slug IDs)
 INSERT INTO products (id, category_id, name, description, price, is_available) VALUES
 ('all-shrimp-alacarte-199', 1, 'All Shrimp Alacarte', 'Fresh, succulent whole shrimps sautéed in signature savory cajun butter spices.', 199.00, true),

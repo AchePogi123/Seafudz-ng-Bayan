@@ -34,6 +34,7 @@ import {
   SearchInput,
   SectionHeader,
   Segmented,
+  Select,
   StockMeter,
   StockStatusBadge,
   Toolbar,
@@ -674,47 +675,50 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
                 ]}
               />
             </div>
-            <select
-              aria-label="Category"
-              className="inv-select w-full sm:w-auto lg:hidden"
+            <Select
+              ariaLabel="Category"
+              className="w-full sm:w-auto lg:hidden"
               value={selectedCategory}
-              onChange={(e) => {
-                setSelectedCategory(e.target.value)
+              onChange={(v) => {
+                setSelectedCategory(v)
                 setCurrentPage(1)
               }}
-            >
-              <option value="ALL">All categories</option>
-              {availableCategories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat} ({categoryStats.get(cat)?.count ?? 0})
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Stock status"
-              className="inv-select w-full sm:w-auto"
+              options={[
+                { value: 'ALL', label: 'All categories' },
+                ...availableCategories.map((cat) => ({
+                  value: cat,
+                  label: cat,
+                  count: categoryStats.get(cat)?.count ?? 0,
+                })),
+              ]}
+            />
+            <Select<StatusFilter>
+              ariaLabel="Stock status"
+              className="w-full sm:w-auto"
               value={selectedStatus}
-              onChange={(e) => {
-                setSelectedStatus(e.target.value as StatusFilter)
+              onChange={(v) => {
+                setSelectedStatus(v)
                 setCurrentPage(1)
               }}
-            >
-              <option value="ALL">All statuses</option>
-              <option value="ATTENTION">Needs attention</option>
-              <option value="IN_STOCK">In stock</option>
-              <option value="LOW_STOCK">Low stock</option>
-              <option value="OUT_OF_STOCK">Out of stock</option>
-            </select>
-            <select
-              aria-label="Sort"
-              className="inv-select w-full sm:w-auto"
+              options={[
+                { value: 'ALL', label: 'All statuses' },
+                { value: 'ATTENTION', label: 'Needs attention' },
+                { value: 'IN_STOCK', label: 'In stock' },
+                { value: 'LOW_STOCK', label: 'Low stock' },
+                { value: 'OUT_OF_STOCK', label: 'Out of stock' },
+              ]}
+            />
+            <Select<SortKey>
+              ariaLabel="Sort"
+              className="w-full sm:w-auto"
               value={sortKey}
-              onChange={(e) => setSortKey(e.target.value as SortKey)}
-            >
-              <option value="DEFAULT">Sort: Recently added</option>
-              <option value="NAME">Sort: Name A–Z</option>
-              <option value="LOWEST">Sort: Lowest stock first</option>
-            </select>
+              onChange={setSortKey}
+              options={[
+                { value: 'DEFAULT', label: 'Sort: Recently added' },
+                { value: 'NAME', label: 'Sort: Name A–Z' },
+                { value: 'LOWEST', label: 'Sort: Lowest stock first' },
+              ]}
+            />
           </Toolbar>
 
           {hasActiveFilters && (

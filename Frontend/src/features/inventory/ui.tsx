@@ -33,6 +33,8 @@ const PATHS = {
   info: 'M12 11v6m0-9h.01M12 21a9 9 0 100-18 9 9 0 000 18z',
   chevronLeft: 'M15 18l-6-6 6-6',
   chevronRight: 'M9 18l6-6-6-6',
+  chevronsLeft: 'M11 17l-5-5 5-5M18 17l-5-5 5-5',
+  chevronsRight: 'M13 17l5-5-5-5M6 17l5-5-5-5',
   chevronDown: 'M6 9l6 6 6-6',
   arrowLeft: 'M19 12H5m6-7l-7 7 7 7',
   arrowRight: 'M5 12h14m-6-7l7 7-7 7',
@@ -187,10 +189,213 @@ export const SearchInput: React.FC<{
 
 /* --------------------------------------------------- Compact filter chip */
 
+export interface SelectOption<T extends string = string> {
+  value: T
+  label: string
+  count?: number
+}
+
+interface DropdownRect {
+  top: number
+  left: number
+  width: number
+  flip: boolean
+  maxHeight: number
+}
+
+function useDropdownController<T extends string>({
+  options,
+  value,
+  onChange,
+  minWidth = 184,
+}: {
+  options: ReadonlyArray<SelectOption<T>>
+  value: T
+  onChange: (value: T) => void
+  minWidth?: number
+}) {
+  const [open, setOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [rect, setRect] = useState<DropdownRect | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+
+  const measure = useCallback(() => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const r = trigger.getBoundingClientRect()
+    const GAP = 6
+    const EDGE = 8
+    const PREFERRED = 300
+    const spaceBelow = window.innerHeight - r.bottom - GAP - EDGE
+    const spaceAbove = r.top - GAP - EDGE
+    const flip = spaceBelow < Math.min(PREFERRED, options.length * 36 + 12) && spaceAbove > spaceBelow
+    const available = Math.max(flip ? spaceAbove : spaceBelow, 140)
+    const width = Math.max(r.width, minWidth)
+    setRect({
+      top: flip ? r.top - GAP : r.bottom + GAP,
+      left: Math.max(EDGE, Math.min(r.left, window.innerWidth - width - EDGE)),
+      width,
+      flip,
+      maxHeight: Math.min(PREFERRED, available),
+    })
+  }, [minWidth, options.length])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (triggerRef.current?.contains(target) || popRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [open])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    measure()
+    const onReflow = () => measure()
+    window.addEventListener('scroll', onReflow, true)
+    window.addEventListener('resize', onReflow)
+    return () => {
+      window.removeEventListener('scroll', onReflow, true)
+      window.removeEventListener('resize', onReflow)
+    }
+  }, [open, measure])
+
+  useEffect(() => {
+    if (!open) return
+    setActiveIndex(Math.max(0, options.findIndex((o) => o.value === value)))
+  }, [open, options, value])
+
+  useEffect(() => {
+    if (!open || !listRef.current) return
+    const node = listRef.current.querySelector<HTMLElement>(`[data-opt-idx="${activeIndex}"]`)
+    node?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex, open])
+
+  const commit = useCallback(
+    (opt: SelectOption<T>) => {
+      onChange(opt.value)
+      setOpen(false)
+      triggerRef.current?.focus()
+    },
+    [onChange]
+  )
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!open) {
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+        event.preventDefault()
+        setOpen(true)
+      }
+      return
+    }
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') event.preventDefault()
+      setOpen(false)
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setActiveIndex((i) => Math.min(i + 1, options.length - 1))
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setActiveIndex((i) => Math.max(i - 1, 0))
+      return
+    }
+    if (event.key === 'Home') {
+      event.preventDefault()
+      setActiveIndex(0)
+      return
+    }
+    if (event.key === 'End') {
+      event.preventDefault()
+      setActiveIndex(Math.max(0, options.length - 1))
+      return
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      const opt = options[activeIndex]
+      if (opt) commit(opt)
+    }
+  }
+
+  return { open, setOpen, activeIndex, setActiveIndex, rect, triggerRef, popRef, listRef, commit, handleKeyDown }
+}
+
+function DropdownMenu<T extends string>({
+  open,
+  rect,
+  popRef,
+  listRef,
+  ariaLabel,
+  options,
+  value,
+  activeIndex,
+  setActiveIndex,
+  onSelect,
+}: {
+  open: boolean
+  rect: DropdownRect | null
+  popRef: React.RefObject<HTMLDivElement | null>
+  listRef: React.RefObject<HTMLUListElement | null>
+  ariaLabel: string
+  options: ReadonlyArray<SelectOption<T>>
+  value: T
+  activeIndex: number
+  setActiveIndex: (index: number) => void
+  onSelect: (option: SelectOption<T>) => void
+}) {
+  if (!open || !rect || typeof document === 'undefined') return null
+  return createPortal(
+    <div
+      ref={popRef}
+      className={cx('inv-ssel-pop inv-dropdown-pop', rect.flip && 'is-flipped')}
+      style={{
+        top: rect.top,
+        left: rect.left,
+        width: rect.width,
+        maxHeight: rect.maxHeight,
+      }}
+    >
+      <ul ref={listRef} className="inv-ssel-list" role="listbox" aria-label={ariaLabel}>
+        {options.map((o, idx) => {
+          const isSelected = o.value === value
+          const isActive = idx === activeIndex
+          return (
+            <li
+              key={o.value}
+              data-opt-idx={idx}
+              role="option"
+              aria-selected={isSelected}
+              className={cx('inv-ssel-option', isActive && 'is-active', isSelected && 'is-selected')}
+              onMouseEnter={() => setActiveIndex(idx)}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                onSelect(o)
+              }}
+            >
+              <span className="inv-ssel-check" aria-hidden="true">
+                {isSelected && <Icon name="check" className="h-3.5 w-3.5" />}
+              </span>
+              <span className="inv-ssel-label">{o.label}</span>
+              {o.count !== undefined && <span className="inv-ssel-hint">{o.count}</span>}
+            </li>
+          )
+        })}
+      </ul>
+    </div>,
+    document.body
+  )
+}
+
 /**
- * A native <select> wearing a compact "Label · Value" face, so a row of
- * filters reads as one line of settings instead of a stack of form fields.
- * The real control sits transparent on top: native menu, native keyboard.
+ * Compact "Label · Value" filter button with a portal-rendered modern menu.
  */
 export function FilterSelect<T extends string>({
   label,
@@ -200,7 +405,7 @@ export function FilterSelect<T extends string>({
   neutralValue,
   className,
 }: {
-  options: ReadonlyArray<{ value: T; label: string; count?: number }>
+  options: ReadonlyArray<SelectOption<T>>
   value: T
   onChange: (value: T) => void
   label: string
@@ -210,26 +415,94 @@ export function FilterSelect<T extends string>({
 }) {
   const current = options.find((o) => o.value === value)
   const isSet = neutralValue !== undefined && value !== neutralValue
+  const ctrl = useDropdownController({ options, value, onChange, minWidth: 196 })
+
   return (
-    <span className={cx('inv-filter', isSet && 'inv-filter--on', className)}>
-      <select
+    <span className={cx('inv-filter', isSet && 'inv-filter--on', ctrl.open && 'is-open', className)}>
+      <button
+        ref={ctrl.triggerRef}
+        type="button"
         aria-label={label}
-        className="inv-filter-input"
-        value={value}
-        onChange={(e) => onChange(e.target.value as T)}
+        aria-haspopup="listbox"
+        aria-expanded={ctrl.open}
+        className="inv-filter-btn"
+        onClick={() => ctrl.setOpen((o) => !o)}
+        onKeyDown={ctrl.handleKeyDown}
       >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.count === undefined ? o.label : `${o.label} (${o.count})`}
-          </option>
-        ))}
-      </select>
-      <span className="inv-filter-face" aria-hidden="true">
         <span className="inv-filter-label">{label}</span>
         <span className="inv-filter-value">{current?.label ?? value}</span>
         <Icon name="chevronDown" className="inv-filter-caret h-3.5 w-3.5" />
-      </span>
+      </button>
+      <DropdownMenu
+        open={ctrl.open}
+        rect={ctrl.rect}
+        popRef={ctrl.popRef}
+        listRef={ctrl.listRef}
+        ariaLabel={label}
+        options={options}
+        value={value}
+        activeIndex={ctrl.activeIndex}
+        setActiveIndex={ctrl.setActiveIndex}
+        onSelect={ctrl.commit}
+      />
     </span>
+  )
+}
+
+/**
+ * Modern box-style dropdown matching `.inv-select` triggers with a custom popover menu.
+ */
+export function Select<T extends string>({
+  id,
+  ariaLabel,
+  value,
+  onChange,
+  options,
+  size = 'md',
+  disabled = false,
+  className,
+}: {
+  id?: string
+  ariaLabel: string
+  value: T
+  onChange: (value: T) => void
+  options: ReadonlyArray<SelectOption<T>>
+  size?: 'sm' | 'md'
+  disabled?: boolean
+  className?: string
+}) {
+  const current = options.find((o) => o.value === value)
+  const ctrl = useDropdownController({ options, value, onChange, minWidth: 184 })
+
+  return (
+    <>
+      <button
+        ref={ctrl.triggerRef}
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={ctrl.open}
+        className={cx('inv-select inv-select-btn', size === 'sm' && 'inv-select--sm', ctrl.open && 'is-open', className)}
+        onClick={() => ctrl.setOpen((o) => !o)}
+        onKeyDown={ctrl.handleKeyDown}
+      >
+        <span>{current ? (current.count === undefined ? current.label : `${current.label} (${current.count})`) : value}</span>
+      </button>
+      <DropdownMenu
+        open={ctrl.open}
+        rect={ctrl.rect}
+        popRef={ctrl.popRef}
+        listRef={ctrl.listRef}
+        ariaLabel={ariaLabel}
+        options={options}
+        value={value}
+        activeIndex={ctrl.activeIndex}
+        setActiveIndex={ctrl.setActiveIndex}
+        onSelect={ctrl.commit}
+      />
+    </>
   )
 }
 
@@ -467,6 +740,12 @@ export const Pagination: React.FC<{
   noun?: string
 }> = ({ page, pageSize, total, onChange, noun = 'items' }) => {
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const [pageInput, setPageInput] = useState(String(page))
+
+  useEffect(() => {
+    setPageInput(String(page))
+  }, [page])
+
   if (total <= pageSize) {
     return total > 0 ? (
       <div className="inv-pagination">
@@ -476,6 +755,18 @@ export const Pagination: React.FC<{
       </div>
     ) : null
   }
+
+  const commitPage = () => {
+    const digits = pageInput.replace(/\D+/g, '')
+    if (!digits) {
+      setPageInput(String(page))
+      return
+    }
+    const target = Math.max(1, Math.min(totalPages, Number.parseInt(digits, 10)))
+    setPageInput(String(target))
+    if (target !== page) onChange(target)
+  }
+
   const from = (page - 1) * pageSize + 1
   const to = Math.min(page * pageSize, total)
   return (
@@ -484,15 +775,53 @@ export const Pagination: React.FC<{
         <b>{from}</b>–<b>{to}</b> of <b>{total}</b> {noun}
       </span>
       <div className="flex items-center gap-1.5">
+        <IconButton icon="chevronsLeft" label="First page" disabled={page <= 1} onClick={() => onChange(1)} />
         <IconButton icon="chevronLeft" label="Previous page" disabled={page <= 1} onClick={() => onChange(page - 1)} />
-        <span className="inv-pagination-page" aria-live="polite">
-          Page {page} of {totalPages}
-        </span>
+        <label className="inv-pagination-jump">
+          <span>Page</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            aria-label={`Jump to page (1 to ${totalPages})`}
+            className="inv-pagination-input"
+            value={pageInput}
+            onChange={(e) => setPageInput(e.target.value.replace(/\D+/g, ''))}
+            onBlur={commitPage}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                commitPage()
+                e.currentTarget.blur()
+                return
+              }
+              if (e.key === 'Escape') {
+                setPageInput(String(page))
+                e.currentTarget.blur()
+                return
+              }
+              if (e.ctrlKey || e.metaKey || e.altKey) return
+              if (
+                e.key.length === 1 &&
+                !/^\d$/.test(e.key)
+              ) {
+                e.preventDefault()
+              }
+            }}
+          />
+          <span aria-live="polite">of {totalPages}</span>
+        </label>
         <IconButton
           icon="chevronRight"
           label="Next page"
           disabled={page >= totalPages}
           onClick={() => onChange(page + 1)}
+        />
+        <IconButton
+          icon="chevronsRight"
+          label="Last page"
+          disabled={page >= totalPages}
+          onClick={() => onChange(totalPages)}
         />
       </div>
     </nav>

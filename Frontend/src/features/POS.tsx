@@ -11,6 +11,7 @@ import { API_BASE_URL, getAuthHeaders } from '../utils/api'
 import { notifyOrderSync, subscribeOrderSync, subscribeProductCatalogSync } from '../utils/orderSync'
 import { useMenuPrices } from '../utils/menuPriceManager'
 import { NavbarCashier } from '../components/NavbarCashier'
+import { NavSearch } from '../components/nav/NavShell'
 import { getActiveUser } from '../cryptography/cryptoSession'
 import { AdminCreateTransactionModal } from '../components/AdminCreateTransactionModal'
 import { AdminEditTransactionModal } from '../components/AdminEditTransactionModal'
@@ -1418,11 +1419,7 @@ export const POS: React.FC = () => {
     <div className="min-h-screen bg-[#f8f6f4] p-3 sm:p-4 lg:p-4 transition-all duration-300 pb-24 lg:pb-6 font-sans">
       <div className="w-full flex flex-col gap-4 sm:gap-6">
         <div className="-mx-3 -mt-3 sm:-mx-4 sm:-mt-4 lg:-mx-4 lg:-mt-4 print:hidden">
-          <NavbarCashier
-            subtitle={posSubtitle}
-            searchQuery={activeSubModule === 'new_order' ? searchQuery : undefined}
-            setSearchQuery={activeSubModule === 'new_order' ? setSearchQuery : undefined}
-          />
+          <NavbarCashier subtitle={posSubtitle} />
         </div>
 
         {/* POS Sub-Module Switcher Bar */}
@@ -1489,11 +1486,22 @@ export const POS: React.FC = () => {
         {activeSubModule === 'new_order' && (
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6 items-start">
             <main className="lg:col-span-3 flex flex-col gap-4 sm:gap-6">
-              <CategoryTabs
-                selectedCategory={selectedCategory}
-                setSelectedCategory={setSelectedCategory}
-                categories={categories}
-              />
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <CategoryTabs
+                    selectedCategory={selectedCategory}
+                    setSelectedCategory={setSelectedCategory}
+                    categories={categories}
+                  />
+                </div>
+                <NavSearch
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder="Search seafood dishes..."
+                  widthClass="w-full md:w-64 xl:w-72 shrink-0"
+                  className="bg-white border-neutral-200/80 shadow-2xs"
+                />
+              </div>
 
               <section className="flex-grow">
                 <MenuGrid

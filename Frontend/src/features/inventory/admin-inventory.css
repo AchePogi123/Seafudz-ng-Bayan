@@ -7,7 +7,8 @@
 .admin-inventory-workspace,
 .inv-scope,
 .inv-menu,
-.inv-ssel-pop {
+.inv-ssel-pop,
+.inv-dropdown-pop {
   --inv-bg: #f6f7f9;
   --inv-surface: #ffffff;
   --inv-surface-2: #f9fafb;
@@ -53,14 +54,16 @@
 
 .admin-inventory-workspace ::selection,
 .inv-scope ::selection,
-.inv-ssel-pop ::selection {
+.inv-ssel-pop ::selection,
+.inv-dropdown-pop ::selection {
   background: #fed7aa;
   color: #431407;
 }
 
 .admin-inventory-workspace :is(*, *::before, *::after),
 .inv-scope :is(*, *::before, *::after),
-.inv-ssel-pop :is(*, *::before, *::after) {
+.inv-ssel-pop :is(*, *::before, *::after),
+.inv-dropdown-pop :is(*, *::before, *::after) {
   scrollbar-color: #d0d5dd transparent;
   scrollbar-width: thin;
 }
@@ -214,6 +217,12 @@
   gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--inv-border);
+}
+@media (min-width: 640px) {
+  .inv-toolbar > .inv-select {
+    width: auto;
+    flex: 0 0 auto;
+  }
 }
 
 /* --------------------------------------------------------------- Stats */
@@ -449,45 +458,65 @@ button.inv-stat:focus-visible { outline: none; box-shadow: var(--inv-focus); bor
   position: relative;
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
+  border-radius: var(--inv-radius);
   border: 1px solid var(--inv-border-strong);
   background: var(--inv-surface);
   box-shadow: var(--inv-shadow-sm);
   transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
 }
 .inv-filter:hover { border-color: #98a2b3; }
-.inv-filter:has(.inv-filter-input:focus-visible),
-.inv-filter:focus-within {
+.inv-filter:focus-within,
+.inv-filter.is-open {
   border-color: var(--inv-brand);
   box-shadow: var(--inv-focus);
 }
-.inv-filter-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
-}
-.inv-filter-face {
+.inv-filter-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 32px;
   padding: 0 9px 0 11px;
+  border: 0;
+  background: transparent;
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
-  pointer-events: none;
+  cursor: pointer;
+  text-align: left;
+  border-radius: inherit;
 }
+.inv-filter-btn:focus-visible { outline: none; }
 .inv-filter-label { color: var(--inv-text-3); }
 .inv-filter-value { font-weight: 600; color: var(--inv-text); max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.inv-filter-caret { color: var(--inv-text-3); flex: none; }
+.inv-filter-caret { color: var(--inv-text-3); flex: none; transition: transform 0.16s var(--inv-ease); }
+.inv-filter.is-open .inv-filter-caret { transform: rotate(180deg); }
+
+.inv-select-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.inv-select-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inv-select-btn.is-open {
+  outline: none;
+  border-color: var(--inv-brand);
+  box-shadow: var(--inv-focus);
+}
+.inv-select.w-auto {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.inv-dropdown-pop {
+  min-width: 184px;
+}
 
 .inv-filter--on {
   border-color: #fcd9bd;
@@ -504,7 +533,7 @@ button.inv-stat:focus-visible { outline: none; box-shadow: var(--inv-focus); bor
   gap: 5px;
   height: 32px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--inv-radius);
   border: 1px solid transparent;
   background: transparent;
   font-size: 13px;
@@ -698,6 +727,35 @@ button.inv-stat:focus-visible { outline: none; box-shadow: var(--inv-focus); bor
 }
 .inv-pagination b { color: var(--inv-text); font-weight: 600; }
 .inv-pagination-page { padding: 0 6px; color: var(--inv-text-2); font-weight: 500; }
+.inv-pagination-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  color: var(--inv-text-2);
+  font-weight: 500;
+}
+.inv-pagination-input {
+  width: 48px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: var(--inv-radius);
+  border: 1px solid var(--inv-border-strong);
+  background: var(--inv-surface);
+  color: var(--inv-text);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  box-shadow: var(--inv-shadow-sm);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.inv-pagination-input:hover { border-color: #98a2b3; }
+.inv-pagination-input:focus {
+  outline: none;
+  border-color: var(--inv-brand);
+  box-shadow: var(--inv-focus);
+}
 
 /* -------------------------------------------------------------- Meter */
 
@@ -1773,7 +1831,11 @@ select.inv-input-suffix:focus-visible {
   cursor: pointer;
 }
 .inv-ssel-option.is-active { background: var(--inv-surface-2); }
-.inv-ssel-option.is-selected { font-weight: 600; }
+.inv-ssel-option.is-selected {
+  font-weight: 600;
+  background: var(--inv-primary-soft);
+  color: var(--inv-primary);
+}
 .inv-ssel-check { display: grid; place-items: center; color: var(--inv-brand); }
 .inv-ssel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inv-ssel-hint {
@@ -1850,4 +1912,110 @@ select.inv-input-suffix:focus-visible {
   border: 1px solid var(--inv-border);
   border-radius: var(--inv-radius);
   background: var(--inv-surface);
+}
+
+/* ============================================================================
+   Printing the inventory reports  (Reports tab -> "Print / Save PDF")
+   ----------------------------------------------------------------------------
+   Every rule below is gated on `body.inv-printing`, a class that printReportArea()
+   adds immediately before window.print() and removes on afterprint.
+
+   The gate is the important part. This stylesheet is global once the inventory
+   chunk has loaded, so bare `@media print` rules here would still be live after
+   the admin navigates to the sales report or a kitchen screen and would break
+   printing there. Keyed to the class, these rules exist only while this tab is
+   the thing being printed.
+   ========================================================================== */
+.inv-print-head {
+  display: none;
+}
+
+@media print {
+  body.inv-printing {
+    background: #ffffff !important;
+  }
+
+  /* Same visibility-based isolation as the sales report's #print-area: keeps the
+     printed page to the report without unmounting anything or moving the DOM. */
+  body.inv-printing * {
+    visibility: hidden !important;
+  }
+  body.inv-printing #inv-print-area,
+  body.inv-printing #inv-print-area * {
+    visibility: visible !important;
+  }
+  body.inv-printing #inv-print-area {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* The screen-only title block is replaced by one that names the report, its
+     filters and when it was taken — a printout with no period on it is unusable
+     a week later. */
+  body.inv-printing .inv-print-head {
+    display: block;
+    margin-bottom: 14px;
+    border-bottom: 1.5px solid #101828;
+    padding-bottom: 8px;
+  }
+  body.inv-printing .inv-print-head h1 {
+    margin: 0;
+    font-size: 15pt;
+    font-weight: 700;
+    color: #000000;
+  }
+  body.inv-printing .inv-print-head p {
+    margin: 3px 0 0;
+    font-size: 9pt;
+    color: #3f4654;
+  }
+
+  /* Flatten the interactive chrome: cards lose their shadows, scroll areas their
+     clipping, so nothing is cut off mid-table. */
+  body.inv-printing #inv-print-area .inv-card,
+  body.inv-printing #inv-print-area .inv-stat {
+    box-shadow: none !important;
+    border: 1px solid #c8ccd4 !important;
+    break-inside: avoid;
+  }
+  body.inv-printing #inv-print-area .inv-table-wrap {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  body.inv-printing #inv-print-area table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 9pt !important;
+  }
+  body.inv-printing #inv-print-area thead {
+    display: table-header-group; /* repeat headers across page breaks */
+  }
+  body.inv-printing #inv-print-area tr {
+    break-inside: avoid;
+  }
+  body.inv-printing #inv-print-area th,
+  body.inv-printing #inv-print-area td {
+    border: 1px solid #c8ccd4 !important;
+    padding: 4px 6px !important;
+    color: #000000 !important;
+  }
+
+  /* Columns hidden on small screens are wanted on paper. */
+  body.inv-printing #inv-print-area .hidden.sm\:table-cell,
+  body.inv-printing #inv-print-area .hidden.md\:table-cell {
+    display: table-cell !important;
+  }
+
+  /* The usage bar chart is a screen affordance; the ranked table beside it carries
+     the same figures, so paper keeps the numbers and drops the bars. */
+  body.inv-printing #inv-print-area [aria-label='Usage movements by period'] {
+    display: none !important;
+  }
+
+  @page {
+    margin: 12mm;
+  }
 }

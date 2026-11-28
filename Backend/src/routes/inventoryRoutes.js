@@ -430,10 +430,23 @@ router.put('/inventory/ingredients/:id', ...guard, wrap(async (req, res) => {
 router.delete('/inventory/ingredients/:id', ...guard, wrap(async (req, res) => {
   const removedId = await withTransaction(async (client) => {
     const ing = await lockIngredient(client, req.params.id);
+    /*
+     * Only recipes for dishes that are still ON THE MENU may block a delete.
+     *
+     * A recipe whose product has been archived (or whose product row is gone) can never be
+     * ordered, so it consumes nothing — but it used to block anyway, and because Menu & Recipes
+     * only lists active products there was no screen left to delete it from. The item became
+     * permanently undeletable with the admin being told to "remove it from those recipes first"
+     * about a dish they could no longer see.
+     *
+     * Archiving now clears the recipe with the product (see DELETE /menu/:id), so this also
+     * releases items already stuck behind a recipe archived before that fix shipped.
+     */
     const used = await client.query(
       `SELECT r.product_name FROM product_recipes r
         WHERE r.product_id IN (SELECT product_id FROM recipe_ingredients WHERE ingredient_id = $1
                                UNION SELECT product_id FROM recipe_packaging WHERE packaging_id = $1)
+          AND EXISTS (SELECT 1 FROM products p WHERE p.id = r.product_id AND p.is_active = TRUE)
         LIMIT 5`,
       [ing.id]
     );

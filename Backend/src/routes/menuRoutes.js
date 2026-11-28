@@ -10,7 +10,7 @@ import {
 } from '../config/productImageStorage.js';
 import { requireActiveAdmin, requireAuth, requireRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { validateAndNormalizeProductImage } from '../utils/validateProductImage.js';
-import { getMenuServings, checkCartStock } from '../services/inventoryService.js';
+import { getMenuServings, checkCartStock, withTransaction, broadcastInventoryChange } from '../services/inventoryService.js';
 import { realtimeEmitter } from '../utils/realtimeEvents.js';
 
 const router = Router();
@@ -214,16 +214,39 @@ router.delete('/menu/:id', requireAuth, requireActiveAdmin, async (req, res) => 
   }
 
   try {
-    const { rows } = await query(
-      `UPDATE products
-       SET is_active = FALSE, is_available = FALSE, updated_at = NOW()
-       WHERE id = $1 AND is_active = TRUE
-       RETURNING id, name`,
-      [productId]
-    );
+    /*
+     * Archiving a dish has to take its recipe with it.
+     *
+     * Menu & Recipes renders recipes onto the ACTIVE product list, so the moment a product is
+     * archived its recipe stops being reachable in the UI — while the row itself lives on. The
+     * ingredient delete guard reads product_recipes directly, so that unreachable row kept
+     * answering "is used in recipes (<dish>)" forever, with no screen left to clear it from.
+     * That left stock items permanently undeletable.
+     *
+     * There is no un-archive route, so a recipe whose product has been archived can never come
+     * back into use: deleting it loses nothing that was still reachable. recipe_ingredients and
+     * recipe_packaging both cascade from product_recipes, so one delete clears the whole BOM.
+     */
+    const { rows, recipeRemoved } = await withTransaction(async (client) => {
+      const archived = await client.query(
+        `UPDATE products
+         SET is_active = FALSE, is_available = FALSE, updated_at = NOW()
+         WHERE id = $1 AND is_active = TRUE
+         RETURNING id, name`,
+        [productId]
+      );
+      if (archived.rows.length === 0) return { rows: [], recipeRemoved: false };
+      const droppedRecipe = await client.query(
+        `DELETE FROM product_recipes WHERE product_id = $1 RETURNING product_id`,
+        [productId]
+      );
+      return { rows: archived.rows, recipeRemoved: droppedRecipe.rows.length > 0 };
+    });
     if (rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
+    // The dish no longer draws on stock, so every other dish sharing its items can be re-measured.
+    if (recipeRemoved) broadcastInventoryChange();
 
     realtimeEmitter.emit('order_update', {
       type: 'PRODUCT_CATALOG_CHANGED',

@@ -1,5 +1,11 @@
 import React, { useState, useMemo } from 'react'
-import type { Ingredient, PurchaseOrder, StockTransaction, InventoryItemType } from './inventoryTypes'
+import type {
+  Ingredient,
+  PurchaseOrder,
+  PurchaseOrderStatus,
+  StockTransaction,
+  InventoryItemType,
+} from './inventoryTypes'
 import type { ToastMessage } from './InventoryToast'
 import {
   buildReportCsv,
@@ -9,17 +15,38 @@ import {
   type ReportSheet,
 } from './reportExport'
 import {
+  Badge,
   Button,
   Card,
   CardHeader,
   EmptyState,
+  Pagination,
+  SearchInput,
   Segmented,
   StockStatusBadge,
   TypeBadge,
   Select,
+  Toolbar,
   formatDate,
   formatQty,
+  type BadgeTone,
 } from './ui'
+import {
+  PURCHASE_BOARD_RETENTION_DAYS,
+  isPurchaseOrderArchived,
+  purchaseOrderClosedAt,
+  purchaseOrderMatchesQuery,
+  useNow,
+} from './purchaseOrderArchive'
+
+const ARCHIVE_PAGE_SIZE = 10
+
+const PO_STATUS_META: Record<PurchaseOrderStatus, { label: string; tone: BadgeTone }> = {
+  PENDING: { label: 'Pending', tone: 'warning' },
+  PARTIALLY_RECEIVED: { label: 'Partly received', tone: 'info' },
+  FULLY_RECEIVED: { label: 'Received', tone: 'success' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral' },
+}
 
 const Metric: React.FC<{ label: string; value: string; note?: string; tone?: 'danger' }> = ({ label, value, note, tone }) => (
   <div className="inv-stat">
@@ -46,18 +73,28 @@ interface InventoryReportsTabProps {
   ingredients: Ingredient[]
   purchaseOrders: PurchaseOrder[]
   transactions: StockTransaction[]
+  /** ?report= — lands straight on a sub-report (the Purchasing board links here). */
+  initialReport?: string
+  /** ?q= — pre-fills the purchase order archive search, so a search carries across tabs. */
+  initialArchiveQuery?: string
   onNotify: (toast: Omit<ToastMessage, 'id'>) => void
 }
+
+const REPORT_TABS = ['CONSUMPTION', 'PURCHASING', 'WASTE', 'REORDER'] as const
+type ReportTab = (typeof REPORT_TABS)[number]
 
 export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
   ingredients,
   purchaseOrders,
   transactions,
+  initialReport,
+  initialArchiveQuery,
   onNotify,
 }) => {
-  const [activeReportSubTab, setActiveReportSubTab] = useState<
-    'CONSUMPTION' | 'PURCHASING' | 'WASTE' | 'REORDER'
-  >('CONSUMPTION')
+  const requestedReport = (initialReport || '').toUpperCase() as ReportTab
+  const [activeReportSubTab, setActiveReportSubTab] = useState<ReportTab>(
+    REPORT_TABS.includes(requestedReport) ? requestedReport : 'CONSUMPTION'
+  )
 
   const [dateHorizon, setDateHorizon] = useState<'TODAY' | 'WEEK' | 'MONTH' | 'YEAR'>('MONTH')
   const [reportTypeFilter, setReportTypeFilter] = useState<'ALL' | InventoryItemType>('ALL')
@@ -242,6 +279,46 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
     [activePOs, reportStart]
   )
 
+  /* ------------------------------------------- Purchase order archive (all time, searchable)
+   *
+   * The Purchasing board only carries a rolling 7 days of finished orders. Nothing is deleted
+   * when one ages out — it lands here. So this table is deliberately *not* scoped by the period
+   * selector above it: an archive you can only search one month at a time is not an archive.
+   * The metrics above stay period-scoped; this table is every order ever recorded.
+   */
+  const [archiveQuery, setArchiveQuery] = useState(initialArchiveQuery || '')
+  const [archiveStatus, setArchiveStatus] = useState<'ALL' | PurchaseOrderStatus>('ALL')
+  const [archiveScope, setArchiveScope] = useState<'ALL' | 'ARCHIVED'>('ALL')
+  const [archivePage, setArchivePage] = useState(1)
+
+  const now = useNow()
+
+  const archiveRows = useMemo(() => {
+    const rows = purchaseOrders.filter((po) => {
+      const matchesQuery = purchaseOrderMatchesQuery(po, archiveQuery)
+      const matchesStatus = archiveStatus === 'ALL' || po.status === archiveStatus
+      const matchesType =
+        reportTypeFilter === 'ALL' || po.items.some((it) => (it.itemType || 'FOOD') === reportTypeFilter)
+      const matchesScope = archiveScope === 'ALL' || isPurchaseOrderArchived(po, now)
+      return matchesQuery && matchesStatus && matchesType && matchesScope
+    })
+    // Newest first: an archive is read from the most recent backwards
+    return rows.sort((a, b) => new Date(b.orderDate).getTime() - new Date(a.orderDate).getTime())
+  }, [purchaseOrders, archiveQuery, archiveStatus, archiveScope, reportTypeFilter, now])
+
+  const archivedTotal = useMemo(
+    () => purchaseOrders.filter((po) => isPurchaseOrderArchived(po, now)).length,
+    [purchaseOrders, now]
+  )
+
+  const archiveTotalPages = Math.max(1, Math.ceil(archiveRows.length / ARCHIVE_PAGE_SIZE))
+  const archiveCurrentPage = Math.min(archivePage, archiveTotalPages)
+  const paginatedArchive = archiveRows.slice(
+    (archiveCurrentPage - 1) * ARCHIVE_PAGE_SIZE,
+    archiveCurrentPage * ARCHIVE_PAGE_SIZE
+  )
+  const hasArchiveFilters = Boolean(archiveQuery) || archiveStatus !== 'ALL' || archiveScope !== 'ALL'
+
   const pendingOrdersCount = purchaseOrders.filter((po) => po.status === 'PENDING').length
   const receivedOrdersCount = purchaseOrdersInPeriod.filter((po) => po.status === 'FULLY_RECEIVED').length
   const orderedLineCount = useMemo(
@@ -281,22 +358,43 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
     }
 
     if (activeReportSubTab === 'PURCHASING') {
+      /* The archive table is what this screen shows, so it is what exports — search, status and
+         item-type filters included. `exportMeta` records them, so the file stays reconcilable
+         with the screen it came from. */
       return {
-        title: `Purchasing — ${period}`,
-        columns: ['PO number', 'Supplier', 'Order date', 'Status', 'Lines', 'Item', 'Ordered', 'Received', 'Unit'],
-        rows: purchaseOrdersInPeriod.flatMap((po) =>
-          po.items.map((line) => [
+        title: archiveQuery
+          ? `Purchase order archive — "${archiveQuery}"`
+          : 'Purchase order archive — all orders on record',
+        columns: [
+          'PO number',
+          'Supplier',
+          'Order date',
+          'Closed',
+          'Status',
+          'On board',
+          'Lines',
+          'Item',
+          'Ordered',
+          'Received',
+          'Unit',
+        ],
+        rows: archiveRows.flatMap((po) => {
+          const closedAt = purchaseOrderClosedAt(po)
+          const offBoard = isPurchaseOrderArchived(po, now)
+          return po.items.map((line) => [
             po.poNumber,
             po.supplierName,
             formatDate(po.orderDate),
+            closedAt ? formatDate(closedAt) : 'Still open',
             po.status.replace(/_/g, ' '),
+            offBoard ? 'Archived' : 'On Purchasing board',
             po.items.length,
             line.ingredientName,
             formatQty(line.orderedQuantity),
             formatQty(line.receivedQuantity),
             line.unit,
           ])
-        ),
+        }),
       }
     }
 
@@ -334,13 +432,25 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
         item.supplierName || '',
       ]),
     }
-  }, [activeReportSubTab, period, consumedRanking, purchaseOrdersInPeriod, wasteTxs, reorderItems])
+  }, [activeReportSubTab, period, consumedRanking, archiveRows, archiveQuery, now, wasteTxs, reorderItems])
 
   /** Period and filters travel with the file, so a saved export stays interpretable. */
-  const exportMeta = {
+  const exportMeta: Record<string, string> = {
     Report: reportLabel,
-    Period: activeReportSubTab === 'REORDER' ? 'Current stock levels' : `Covers ${period}`,
+    Period:
+      activeReportSubTab === 'REORDER'
+        ? 'Current stock levels'
+        : activeReportSubTab === 'PURCHASING'
+        ? 'All orders on record (the archive is not limited by period)'
+        : `Covers ${period}`,
     'Item type': TYPE_FILTER_LABEL[reportTypeFilter],
+    ...(activeReportSubTab === 'PURCHASING'
+      ? {
+          Search: archiveQuery || 'None',
+          Status: archiveStatus === 'ALL' ? 'All statuses' : PO_STATUS_META[archiveStatus].label,
+          'Board visibility': archiveScope === 'ALL' ? 'All orders' : 'Off the Purchasing board only',
+        }
+      : {}),
     Location: 'Caloocan Flagship Hub',
     Generated: formatDate(new Date().toISOString(), true),
   }
@@ -351,7 +461,9 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
         type: 'info',
         title: 'Nothing to export',
         description: `The ${reportLabel.toLowerCase()} report has no rows for ${
-          activeReportSubTab === 'REORDER' ? 'the current filters' : period
+          activeReportSubTab === 'REORDER' || activeReportSubTab === 'PURCHASING'
+            ? 'the current filters'
+            : period
         }.`,
       })
       return
@@ -373,7 +485,9 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
         type: 'info',
         title: 'Nothing to print',
         description: `The ${reportLabel.toLowerCase()} report has no rows for ${
-          activeReportSubTab === 'REORDER' ? 'the current filters' : period
+          activeReportSubTab === 'REORDER' || activeReportSubTab === 'PURCHASING'
+            ? 'the current filters'
+            : period
         }.`,
       })
       return
@@ -415,7 +529,10 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
             size="sm"
             label="Item type"
             value={reportTypeFilter}
-            onChange={setReportTypeFilter}
+            onChange={(v) => {
+              setReportTypeFilter(v)
+              setArchivePage(1)
+            }}
             options={[
               { value: 'ALL', label: 'All items' },
               { value: 'FOOD', label: 'Food' },
@@ -536,6 +653,143 @@ export const InventoryReportsTab: React.FC<InventoryReportsTabProps> = ({
             <Metric label="Pending orders" value={String(pendingOrdersCount)} note="Awaiting delivery" />
             <Metric label="Lines ordered" value={String(orderedLineCount)} note="Items across all orders" />
           </div>
+
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Purchase order archive"
+              description={`Every purchase order on record, newest first — including the ${archivedTotal} that left the Purchasing board ${PURCHASE_BOARD_RETENTION_DAYS} days after closing. Nothing here expires, and this table ignores the period selector above.`}
+            />
+
+            <Toolbar>
+              <SearchInput
+                label="Search purchase orders"
+                placeholder="Search PO number, supplier or item"
+                value={archiveQuery}
+                onChange={(v) => {
+                  setArchiveQuery(v)
+                  setArchivePage(1)
+                }}
+              />
+              <div className="inv-filters">
+                <Select<'ALL' | PurchaseOrderStatus>
+                  ariaLabel="Order status"
+                  size="sm"
+                  className="w-auto"
+                  value={archiveStatus}
+                  onChange={(v) => {
+                    setArchiveStatus(v)
+                    setArchivePage(1)
+                  }}
+                  options={[
+                    { value: 'ALL', label: 'All statuses' },
+                    { value: 'PENDING', label: 'Pending' },
+                    { value: 'PARTIALLY_RECEIVED', label: 'Partly received' },
+                    { value: 'FULLY_RECEIVED', label: 'Received' },
+                    { value: 'CANCELLED', label: 'Cancelled' },
+                  ]}
+                />
+                <Select<'ALL' | 'ARCHIVED'>
+                  ariaLabel="Board visibility"
+                  size="sm"
+                  className="w-auto"
+                  value={archiveScope}
+                  onChange={(v) => {
+                    setArchiveScope(v)
+                    setArchivePage(1)
+                  }}
+                  options={[
+                    { value: 'ALL', label: 'All orders' },
+                    { value: 'ARCHIVED', label: `Off the board (${archivedTotal})` },
+                  ]}
+                />
+                {hasArchiveFilters && (
+                  <button
+                    type="button"
+                    className="inv-filter-reset"
+                    onClick={() => {
+                      setArchiveQuery('')
+                      setArchiveStatus('ALL')
+                      setArchiveScope('ALL')
+                      setArchivePage(1)
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </Toolbar>
+
+            {paginatedArchive.length === 0 ? (
+              <EmptyState
+                compact
+                icon={purchaseOrders.length === 0 ? 'cart' : 'search'}
+                title={purchaseOrders.length === 0 ? 'No purchase orders yet' : 'No orders match'}
+                description={
+                  purchaseOrders.length === 0
+                    ? 'Orders created in Purchasing are kept here permanently, including after they leave that board.'
+                    : 'Try a different search term, status or item type.'
+                }
+              />
+            ) : (
+              <div className="inv-table-wrap">
+                <table className="inv-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Order</th>
+                      <th scope="col" className="hidden md:table-cell">Supplier</th>
+                      <th scope="col" className="hidden lg:table-cell">Items</th>
+                      <th scope="col" className="hidden sm:table-cell">Closed</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedArchive.map((po) => {
+                      const closedAt = purchaseOrderClosedAt(po)
+                      const offBoard = isPurchaseOrderArchived(po, now)
+                      return (
+                        <tr key={po.id}>
+                          <td>
+                            <div className="inv-cell-primary">{po.poNumber}</div>
+                            <div className="inv-cell-secondary">
+                              Ordered {formatDate(po.orderDate)}
+                              {offBoard && ' · in archive'}
+                            </div>
+                          </td>
+                          <td className="hidden max-w-[220px] truncate text-[var(--inv-text)] md:table-cell">
+                            {po.supplierName}
+                          </td>
+                          <td className="hidden max-w-[260px] lg:table-cell">
+                            <div className="text-[var(--inv-text)]">
+                              {po.items.length} {po.items.length === 1 ? 'item' : 'items'}
+                            </div>
+                            <div className="inv-cell-secondary truncate">
+                              {po.items.map((i) => i.ingredientName).join(', ')}
+                            </div>
+                          </td>
+                          <td className="hidden whitespace-nowrap sm:table-cell">
+                            {closedAt ? formatDate(closedAt) : <span className="inv-cell-secondary">Still open</span>}
+                          </td>
+                          <td>
+                            <Badge tone={PO_STATUS_META[po.status].tone} dot>
+                              {PO_STATUS_META[po.status].label}
+                            </Badge>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <Pagination
+              page={archiveCurrentPage}
+              pageSize={ARCHIVE_PAGE_SIZE}
+              total={archiveRows.length}
+              onChange={setArchivePage}
+              noun="orders"
+            />
+          </Card>
         </div>
       )}
 

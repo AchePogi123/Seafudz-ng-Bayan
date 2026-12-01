@@ -165,6 +165,8 @@ export const AdminInventoryManagement: React.FC = () => {
   const queryParam = searchParams.get('q') || undefined
   /** ?supplier= narrows Purchasing to one vendor (used by the Suppliers list) */
   const supplierParam = searchParams.get('supplier') || undefined
+  /** ?report= opens one Reports sub-report (used by the Purchasing board's archive link) */
+  const reportParam = searchParams.get('report') || undefined
 
   // Snap to the canonical tab when the URL carries an unknown ?tab= value
   useEffect(() => {
@@ -646,6 +648,9 @@ export const AdminInventoryManagement: React.FC = () => {
                 onSupplierFilterChange={(supplierId) =>
                   handleTabChange('purchases', supplierId ? { supplier: supplierId } : undefined)
                 }
+                onViewArchive={(query) =>
+                  handleTabChange('reports', { report: 'purchasing', ...(query ? { q: query } : {}) })
+                }
                 onCreatePO={handleCreatePO}
                 onReceiveStock={handleReceiveStock}
                 onCancelPO={handleCancelPO}
@@ -665,6 +670,8 @@ export const AdminInventoryManagement: React.FC = () => {
                 ingredients={ingredients}
                 purchaseOrders={purchaseOrders}
                 transactions={transactions}
+                initialReport={reportParam}
+                initialArchiveQuery={queryParam}
                 onNotify={addToast}
               />
             )}

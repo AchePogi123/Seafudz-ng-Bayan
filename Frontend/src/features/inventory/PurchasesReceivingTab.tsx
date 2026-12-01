@@ -12,6 +12,13 @@ import type {
 import { MEASUREMENT_UNITS } from './inventoryTypes'
 import { describeConversion, toBaseUnit, unitsMismatch } from './unitConversion'
 import InventoryConfirmModal from './InventoryConfirmModal'
+import {
+  PURCHASE_BOARD_RETENTION_DAYS,
+  daysLeftOnBoard,
+  purchaseOrderMatchesQuery,
+  splitPurchaseOrdersByRetention,
+  useNow,
+} from './purchaseOrderArchive'
 import { SearchableSelect } from './SearchableSelect'
 import {
   Badge,
@@ -57,6 +64,8 @@ interface PurchasesReceivingTabProps {
   initialSupplierId?: string
   /** Keep ?supplier= in step with the picker, so the filtered board stays linkable. */
   onSupplierFilterChange?: (supplierId?: string) => void
+  /** Open the Reports archive, optionally carrying the current search across to it. */
+  onViewArchive?: (query?: string) => void
   onCreatePO: (po: Omit<PurchaseOrder, 'id' | 'createdAt'>) => void
   onReceiveStock: (
     poId: string,
@@ -80,6 +89,7 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
   ingredients,
   initialSupplierId,
   onSupplierFilterChange,
+  onViewArchive,
   onCreatePO,
   onReceiveStock,
   onCancelPO,
@@ -198,13 +208,21 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
     [supplierItems]
   )
 
-  // Filtered POs
-  const filteredPOs = useMemo(() => {
-    return purchaseOrders.filter((po) => {
-      const matchesSearch =
-        po.poNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        po.supplierName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        po.items.some((it) => it.ingredientName.toLowerCase().includes(searchQuery.toLowerCase()))
+  /**
+   * The board shows a rolling 7 real-time days of finished orders; older ones live in Reports.
+   * `now` ticks each minute so an order crosses that line while the screen is open, without a
+   * reload — and so every row in a render is judged against the same instant.
+   */
+  const now = useNow()
+  const { onBoard: boardPOs, archived: archivedPOs } = useMemo(
+    () => splitPurchaseOrdersByRetention(purchaseOrders, now),
+    [purchaseOrders, now]
+  )
+
+  // Filtered POs — drawn from the retention window, never the whole table
+  const applyFilters = useMemo(
+    () => (po: PurchaseOrder) => {
+      const matchesSearch = purchaseOrderMatchesQuery(po, searchQuery)
       const matchesStatus = statusFilter === 'ALL' || po.status === statusFilter
       const matchesType =
         typeFilter === 'ALL' ||
@@ -212,18 +230,38 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
       const matchesSupplier = activeSupplier === 'ALL' || po.supplierId === activeSupplier
 
       return matchesSearch && matchesStatus && matchesType && matchesSupplier
-    })
-  }, [purchaseOrders, searchQuery, statusFilter, typeFilter, activeSupplier])
+    },
+    [searchQuery, statusFilter, typeFilter, activeSupplier]
+  )
+
+  const filteredPOs = useMemo(() => boardPOs.filter(applyFilters), [boardPOs, applyFilters])
+
+  /**
+   * How many orders the current filters would have matched had they not aged off the board.
+   * Without this the board answers a search for an older PO with a flat "no matching orders",
+   * which reads as "it is gone" when it is really one tab away.
+   */
+  const archivedMatchCount = useMemo(
+    () => archivedPOs.filter(applyFilters).length,
+    [archivedPOs, applyFilters]
+  )
 
   // Pagination
   const totalPages = Math.max(1, Math.ceil(filteredPOs.length / PAGE_SIZE))
   const page = Math.min(currentPage, totalPages)
   const paginatedPOs = filteredPOs.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
   const scopedPOs = useMemo(
-    () => (activeSupplier === 'ALL' ? purchaseOrders : purchaseOrders.filter((p) => p.supplierId === activeSupplier)),
-    [purchaseOrders, activeSupplier]
+    () => (activeSupplier === 'ALL' ? boardPOs : boardPOs.filter((p) => p.supplierId === activeSupplier)),
+    [boardPOs, activeSupplier]
+  )
+  const archivedScopedCount = useMemo(
+    () =>
+      (activeSupplier === 'ALL' ? archivedPOs : archivedPOs.filter((p) => p.supplierId === activeSupplier)).length,
+    [archivedPOs, activeSupplier]
   )
   const countBy = (st: PurchaseOrderStatus) => scopedPOs.filter((p) => p.status === st).length
+  const hasActiveFilters =
+    Boolean(searchQuery) || statusFilter !== 'ALL' || typeFilter !== 'ALL' || activeSupplier !== 'ALL'
 
   // Reset Create PO Form
   const resetCreatePOForm = () => {
@@ -433,7 +471,7 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
         description={
           filteredSupplier
             ? `Orders placed with ${filteredSupplier.name}, and deliveries received from them.`
-            : 'Order from suppliers and receive deliveries into stock.'
+            : `Order from suppliers and receive deliveries into stock. Open orders stay until they close; finished ones stay ${PURCHASE_BOARD_RETENTION_DAYS} days, then move to Reports.`
         }
         actions={
           <Button
@@ -447,6 +485,34 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
           </Button>
         }
       />
+
+      {archivedPOs.length > 0 && (
+        <Notice tone="info">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span>
+              {archivedScopedCount > 0 ? (
+                <>
+                  <strong>
+                    {archivedScopedCount} finished {archivedScopedCount === 1 ? 'order' : 'orders'}
+                  </strong>{' '}
+                  {archivedScopedCount === 1 ? 'has' : 'have'} moved off this board after{' '}
+                  {PURCHASE_BOARD_RETENTION_DAYS} days.
+                </>
+              ) : (
+                <>
+                  Finished orders move off this board after {PURCHASE_BOARD_RETENTION_DAYS} days.
+                </>
+              )}{' '}
+              They are still saved and searchable in Reports.
+            </span>
+            {onViewArchive && (
+              <Button variant="ghost" size="sm" icon="history" onClick={() => onViewArchive(searchQuery || undefined)}>
+                Search the archive
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
 
       {filteredSupplier && (
         <Notice tone="info">
@@ -506,7 +572,7 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
                 { value: 'PACKAGING', label: 'Packaging' },
               ]}
             />
-            {(Boolean(searchQuery) || statusFilter !== 'ALL' || typeFilter !== 'ALL' || activeSupplier !== 'ALL') && (
+            {hasActiveFilters && (
               <button
                 type="button"
                 className="inv-filter-reset"
@@ -559,7 +625,7 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
                 )
               }
             />
-          ) : filteredSupplier && scopedPOs.length === 0 ? (
+          ) : filteredSupplier && scopedPOs.length === 0 && archivedScopedCount === 0 ? (
             <EmptyState
               icon="cart"
               title={`No orders from ${filteredSupplier.name} yet`}
@@ -573,6 +639,42 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
                   )}
                   <Button variant="secondary" onClick={clearSupplierFilter}>
                     Show all suppliers
+                  </Button>
+                </div>
+              }
+            />
+          ) : archivedMatchCount > 0 ? (
+            /* The orders being looked for exist — they have simply aged off this board. Saying
+               so, and offering the jump, is the difference between "moved" and "deleted". */
+            <EmptyState
+              icon="history"
+              title={
+                archivedMatchCount === 1
+                  ? 'That order has moved to Reports'
+                  : hasActiveFilters
+                  ? `${archivedMatchCount} matching orders have moved to Reports`
+                  : `All ${archivedMatchCount} orders have moved to Reports`
+              }
+              description={`${
+                hasActiveFilters ? 'Nothing on this board matches' : 'Nothing is on this board right now'
+              }. Orders leave here ${PURCHASE_BOARD_RETENTION_DAYS} days after they are received or cancelled — they stay saved, and stay searchable in Reports.`}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  {onViewArchive && (
+                    <Button variant="primary" icon="history" onClick={() => onViewArchive(searchQuery || undefined)}>
+                      Search the archive
+                    </Button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setSearchQuery('')
+                      setStatusFilter('ALL')
+                      setTypeFilter('ALL')
+                      clearSupplierFilter()
+                    }}
+                  >
+                    Clear filters
                   </Button>
                 </div>
               }
@@ -613,13 +715,26 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {paginatedPOs.map((po) => (
+                {paginatedPOs.map((po) => {
+                  /* Closed orders are on their way out — say when, so the move is expected. */
+                  const daysLeft = daysLeftOnBoard(po, now)
+                  return (
                   <tr key={po.id}>
                     <td>
                       <button type="button" className="inv-row-link" onClick={() => setViewingPO(po)}>
                         {po.poNumber}
                       </button>
-                      <div className="inv-cell-secondary">Ordered {formatDate(po.orderDate)}</div>
+                      <div className="inv-cell-secondary">
+                        Ordered {formatDate(po.orderDate)}
+                        {daysLeft !== undefined && daysLeft <= 2 && (
+                          <>
+                            {' · '}
+                            <span title={`Finished orders move to Reports ${PURCHASE_BOARD_RETENTION_DAYS} days after they close.`}>
+                              {daysLeft === 0 ? 'moves to Reports today' : `moves to Reports in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}`}
+                            </span>
+                          </>
+                        )}
+                      </div>
                     </td>
                     <td className="hidden max-w-[220px] truncate text-[var(--inv-text)] md:table-cell">{po.supplierName}</td>
                     <td className="hidden max-w-[260px] lg:table-cell">
@@ -672,7 +787,8 @@ export const PurchasesReceivingTab: React.FC<PurchasesReceivingTabProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>

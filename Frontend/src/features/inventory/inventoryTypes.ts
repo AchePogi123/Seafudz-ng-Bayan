@@ -207,6 +207,8 @@ export interface PurchaseOrder {
   notes?: string
   receivedAt?: string
   receivedBy?: string
+  /** Set when a pending order is cancelled; dates the Purchasing board's 7-day retention window. */
+  cancelledAt?: string
   createdAt: string
 }
 

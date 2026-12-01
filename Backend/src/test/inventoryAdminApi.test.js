@@ -149,6 +149,43 @@ test('purchase order: create, receive part then the rest, stock and history foll
   assert.equal(rest.json.data.purchaseOrder.status, 'FULLY_RECEIVED');
   assert.equal(rest.json.data.ingredients[0].currentStock, 100);
   assert.equal((await api('POST', `/inventory/purchase-orders/${po.json.data.id}/receive`, { items: [] })).status, 409, 'closed orders stay closed');
+  assert.ok(rest.json.data.purchaseOrder.receivedAt, 'a received order is stamped with when it closed');
+  assert.equal(rest.json.data.purchaseOrder.cancelledAt, undefined, 'a received order was never cancelled');
+});
+
+/**
+ * The Purchasing board keeps a closed order for 7 days from when it CLOSED, so a cancellation
+ * needs its own stamp. Without one the only date available is the order date, which retires an
+ * order cancelled today the moment it was placed over a week ago.
+ */
+test('cancelling a purchase order stamps when it closed, and keeps the row', { skip }, async () => {
+  const sup = await api('POST', '/inventory/suppliers', { name: 'ZZ Cancel Supplier', contactPerson: 'T', contactNumber: '0917', address: 'x', categoriesSupplied: [], leadTimeHours: 24, status: 'ACTIVE' });
+  const ing = await api('POST', '/inventory/ingredients', { name: 'ZZ Cancel Salt', itemType: 'FOOD', category: 'Seasonings & Sauces', baseUnit: 'g', currentStock: 0, minStockLevel: 10, preferredRestockQty: 100 });
+  const ingId = ing.json.data.ingredient.id;
+
+  const po = await api('POST', '/inventory/purchase-orders', {
+    supplierId: sup.json.data.id,
+    items: [{ ingredientId: ingId, ingredientName: 'ZZ Cancel Salt', itemType: 'FOOD', category: 'Seasonings & Sauces', orderedQuantity: 50, unit: 'g' }],
+  });
+  assert.equal(po.status, 201, JSON.stringify(po.json));
+  assert.equal(po.json.data.cancelledAt, undefined, 'a new order carries no cancellation stamp');
+
+  const before = Date.now();
+  const cancelled = await api('POST', `/inventory/purchase-orders/${po.json.data.id}/cancel`);
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.json));
+  assert.equal(cancelled.json.data.status, 'CANCELLED');
+
+  const stamp = Date.parse(cancelled.json.data.cancelledAt);
+  assert.ok(Number.isFinite(stamp), 'cancelledAt is a readable timestamp');
+  assert.ok(stamp >= before - 60000 && stamp <= Date.now() + 60000, 'cancelledAt is the cancellation time, not the order date');
+
+  // Cancelling files the order away; it must never remove it
+  const state = (await api('GET', '/inventory/state')).json.data;
+  const stored = state.purchaseOrders.find((p) => p.id === po.json.data.id);
+  assert.ok(stored, 'a cancelled purchase order is still returned by /inventory/state');
+  assert.equal(stored.cancelledAt, cancelled.json.data.cancelledAt);
+
+  assert.equal((await api('POST', `/inventory/purchase-orders/${po.json.data.id}/cancel`)).status, 409, 'only pending orders can be cancelled');
 });
 
 test('saving a recipe replaces its ingredients and merges repeated lines', { skip }, async () => {

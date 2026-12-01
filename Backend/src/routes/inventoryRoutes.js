@@ -116,6 +116,7 @@ function buildPurchaseOrders(poRows, itemRows) {
     notes: p.notes || undefined,
     receivedAt: iso(p.received_at),
     receivedBy: p.received_by || undefined,
+    cancelledAt: iso(p.cancelled_at),
     createdAt: iso(p.created_at),
   }));
 }
@@ -777,7 +778,12 @@ router.post('/inventory/purchase-orders/:id/cancel', ...guard, wrap(async (req, 
     const cur = (await client.query(`SELECT status FROM inventory_purchase_orders WHERE id = $1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!cur) throw new HttpError(404, 'Purchase order not found.', 'NOT_FOUND');
     if (cur.status !== 'PENDING') throw new HttpError(409, 'Only pending orders can be cancelled.', 'CLOSED');
-    await client.query(`UPDATE inventory_purchase_orders SET status = 'CANCELLED' WHERE id = $1`, [req.params.id]);
+    // Stamped so the Purchasing board can age the order out 7 days after it closed, rather
+    // than 7 days after it was placed. Every cancelled order stays on this table either way.
+    await client.query(
+      `UPDATE inventory_purchase_orders SET status = 'CANCELLED', cancelled_at = NOW() WHERE id = $1`,
+      [req.params.id]
+    );
     const state = await loadState(client);
     return state.purchaseOrders.find((p) => p.id === req.params.id);
   });

@@ -26,6 +26,7 @@ import {
   Drawer,
   EmptyState,
   Field,
+  Icon,
   MOVEMENT_TONE,
   Modal,
   Notice,
@@ -98,7 +99,27 @@ const PURCHASE_UNITS: { value: string; label: string }[] = [
 
 const PAGE_SIZE = 12
 
-const today = () => new Date().toISOString().split('T')[0]
+/**
+ * Today's date, as the person in front of the screen reckons it.
+ *
+ * `toISOString()` is UTC, so in Manila (UTC+8) it still reads *yesterday* until 8am — a restock
+ * booked in at 7am would have been filed under the previous day. These are local parts, so the
+ * date always matches the wall calendar the stockroom works to.
+ */
+const today = () => {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** "Monday, 1 December 2026" — the restock date, written out so it cannot be misread. */
+const todayLongForm = () =>
+  new Date().toLocaleDateString('en-PH', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
 
 export const IngredientsTab: React.FC<IngredientsTabProps> = ({
   ingredients,
@@ -167,7 +188,6 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
   const [purchaseQty, setPurchaseQty] = useState<number | ''>('')
   const [purchaseUnit, setPurchaseUnit] = useState<string>('kg')
   const [sellerMarket, setSellerMarket] = useState<string>('')
-  const [purchaseDate, setPurchaseDate] = useState<string>(today)
   const [deductQty, setDeductQty] = useState<number | ''>('')
   const [deductReason, setDeductReason] = useState<string>(DEDUCT_REASONS[0].value)
   const [stockErrors, setStockErrors] = useState<Record<string, string>>({})
@@ -412,7 +432,6 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
 
     onAdjustStock(item.id, deltaBase, reasonText, {
       seller: item.supplierName || undefined,
-      purchaseDate: today(),
       movementType: 'STOCK_RECEIVED',
     })
   }
@@ -433,7 +452,6 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
       setSellerMarket('')
     }
     setDeductQty('')
-    setPurchaseDate(today())
     setStockModalMode(mode)
     setDeductReason(DEDUCT_REASONS[0].value)
     setStockErrors({})
@@ -535,8 +553,6 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
       const qVal = Number(purchaseQty)
       if (purchaseQty === '' || isNaN(qVal) || qVal <= 0) errors.purchaseQty = 'Enter a quantity greater than 0.'
       if (!purchaseUnit) errors.purchaseUnit = 'Choose the unit you bought in.'
-      if (!purchaseDate) errors.purchaseDate = 'Enter the purchase date.'
-      else if (purchaseDate > today()) errors.purchaseDate = 'Purchase date cannot be in the future.'
       setStockErrors(errors)
       if (Object.keys(errors).length) return
 
@@ -545,11 +561,12 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
         ? ` (${qVal} ${purchaseUnit} converted to ${finalDelta.toLocaleString()} ${selectedStockItem.baseUnit})`
         : ''
       const sellerNote = sellerMarket.trim() ? ` from ${sellerMarket.trim()}` : ''
-      const reasonText = `Purchased ${qVal} ${purchaseUnit}${conversionNote}${sellerNote} • Date: ${purchaseDate}`
+      // Read at submit, not at open: a modal left sitting across midnight must not file yesterday.
+      const reasonText = `Purchased ${qVal} ${purchaseUnit}${conversionNote}${sellerNote} • Date: ${today()}`
 
+      // No date is sent: the ledger stamps the movement with the moment it was actually recorded.
       onAdjustStock(selectedStockItem.id, finalDelta, reasonText, {
         seller: sellerMarket.trim() || undefined,
-        purchaseDate,
         movementType: 'STOCK_RECEIVED',
       })
     } else {
@@ -1465,15 +1482,22 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
                     ))}
                   </datalist>
                 </Field>
-                <Field label="Purchase date" htmlFor="stk-purchaseDate" required error={stockErrors.purchaseDate}>
-                  <input
-                    {...fieldAria('stk-purchaseDate', stockErrors.purchaseDate)}
-                    type="date"
-                    max={today()}
-                    className="inv-input"
-                    value={purchaseDate}
-                    onChange={(e) => setPurchaseDate(e.target.value)}
-                  />
+                {/* Not a picker. Stock arrives when it arrives: a restock is always recorded on
+                    the day it is entered, so there is no past or future date to choose and no
+                    way to misdate the stock ledger. */}
+                <Field
+                  label="Date received"
+                  htmlFor="stk-purchaseDate"
+                  hint="Set automatically — stock is always recorded on the day it is received."
+                >
+                  <div
+                    id="stk-purchaseDate"
+                    className="inv-static"
+                    aria-describedby="stk-purchaseDate-hint"
+                  >
+                    <Icon name="history" className="inv-static-icon h-4 w-4" />
+                    <span>Today, {todayLongForm()}</span>
+                  </div>
                 </Field>
               </div>
             </>

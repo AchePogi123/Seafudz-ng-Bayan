@@ -392,6 +392,25 @@ button.inv-stat:focus-visible { outline: none; box-shadow: var(--inv-focus); bor
 .inv-input--sm,
 .inv-select--sm { height: 34px; font-size: 13px; }
 
+/* A value the system fills in and the user cannot edit — reads as a field, not as a dead input.
+   Used for the restock date, which is always the day the restock is recorded. */
+.inv-static {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--inv-radius);
+  border: 1px dashed var(--inv-border);
+  background: var(--inv-surface-2);
+  color: var(--inv-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+.inv-static .inv-static-icon { color: var(--inv-text-3); flex-shrink: 0; }
+
 .inv-input-group { position: relative; display: flex; align-items: stretch; }
 .inv-input-group .inv-input { padding-right: 56px; }
 .inv-input-suffix {

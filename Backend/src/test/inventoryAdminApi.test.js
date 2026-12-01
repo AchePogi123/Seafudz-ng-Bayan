@@ -188,6 +188,33 @@ test('cancelling a purchase order stamps when it closed, and keeps the row', { s
   assert.equal((await api('POST', `/inventory/purchase-orders/${po.json.data.id}/cancel`)).status, 409, 'only pending orders can be cancelled');
 });
 
+/**
+ * PO numbers used to be `COUNT(*) + 1`, which repeats a number as soon as any purchase order is
+ * removed — and `po_number` is UNIQUE, so the repeat is a hard 409 that blocks every new order
+ * from then on. The next number must come from the highest one already used.
+ */
+test('purchase order numbering survives a deleted order', { skip }, async () => {
+  const sup = await api('POST', '/inventory/suppliers', { name: 'ZZ Numbering Supplier', contactPerson: 'T', contactNumber: '0917', address: 'x', categoriesSupplied: [], leadTimeHours: 24, status: 'ACTIVE' });
+  const ing = await api('POST', '/inventory/ingredients', { name: 'ZZ Numbering Sugar', itemType: 'FOOD', category: 'Seasonings & Sauces', baseUnit: 'g', currentStock: 0, minStockLevel: 10, preferredRestockQty: 100 });
+  const line = { ingredientId: ing.json.data.ingredient.id, ingredientName: 'ZZ Numbering Sugar', itemType: 'FOOD', category: 'Seasonings & Sauces', orderedQuantity: 10, unit: 'g' };
+  const make = () => api('POST', '/inventory/purchase-orders', { supplierId: sup.json.data.id, notes: 'ZZ-NUMBERING', items: [line] });
+
+  const first = await make();
+  const second = await make();
+  assert.equal(first.status, 201, JSON.stringify(first.json));
+  assert.equal(second.status, 201, JSON.stringify(second.json));
+  assert.notEqual(first.json.data.poNumber, second.json.data.poNumber);
+
+  // Drop one, leaving a gap between the row count and the highest number in use
+  await pool.query(`DELETE FROM inventory_purchase_orders WHERE id = $1`, [first.json.data.id]);
+
+  const third = await make();
+  assert.equal(third.status, 201, JSON.stringify(third.json));
+  assert.notEqual(third.json.data.poNumber, second.json.data.poNumber, 'a gap must not make the number repeat');
+
+  await pool.query(`DELETE FROM inventory_purchase_orders WHERE notes = 'ZZ-NUMBERING'`);
+});
+
 test('saving a recipe replaces its ingredients and merges repeated lines', { skip }, async () => {
   const state = (await api('GET', '/inventory/state')).json.data;
   const recipe = state.recipes[0];

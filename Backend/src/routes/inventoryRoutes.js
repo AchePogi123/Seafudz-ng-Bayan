@@ -667,8 +667,18 @@ router.post('/inventory/purchase-orders', ...guard, wrap(async (req, res) => {
   const po = await withTransaction(async (client) => {
     const sup = await client.query(`SELECT name FROM inventory_suppliers WHERE id = $1`, [b.supplierId]);
     if (sup.rows.length === 0) throw new HttpError(400, 'That supplier no longer exists.', 'VALIDATION');
-    const { rows: countRows } = await client.query(`SELECT COUNT(*)::int AS n FROM inventory_purchase_orders WHERE po_number LIKE $1`, [`PO-${new Date().getFullYear()}-%`]);
-    const poNumber = `PO-${new Date().getFullYear()}-${String(countRows[0].n + 1).padStart(3, '0')}`;
+    // Next number comes from the HIGHEST number used this year, not from how many rows exist.
+    // COUNT(*) + 1 silently repeats a number the moment any purchase order is removed — delete
+    // one of three and the next create tries to insert 003 again, which po_number's UNIQUE
+    // constraint rejects as a duplicate, blocking every new purchase order from then on.
+    const year = new Date().getFullYear();
+    const { rows: maxRows } = await client.query(
+      `SELECT COALESCE(MAX(SUBSTRING(po_number FROM '[0-9]+$')::int), 0) AS n
+         FROM inventory_purchase_orders
+        WHERE po_number ~ $1`,
+      [`^PO-${year}-[0-9]+$`]
+    );
+    const poNumber = `PO-${year}-${String(maxRows[0].n + 1).padStart(3, '0')}`;
     const id = shortId('po');
     await client.query(
       `INSERT INTO inventory_purchase_orders (id, po_number, supplier_id, supplier_name, expected_delivery_date, status, notes)

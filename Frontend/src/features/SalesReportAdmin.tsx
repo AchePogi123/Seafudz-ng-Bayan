@@ -25,6 +25,7 @@ import {
     Card,
     CardHeader,
     EmptyState,
+    Field,
     IconButton,
     Pagination,
     SearchInput,
@@ -77,7 +78,20 @@ const PERIOD_OPTIONS = [
     { value: 'This Week', label: 'This week' },
     { value: 'This Month', label: 'This month' },
     { value: 'This Year', label: 'This year' },
+    { value: 'Custom', label: 'Range' },
 ] as const
+
+/** A date the way an `<input type="date">` wants it, read in the register's own timezone. */
+const toDateInput = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** A date the way a report header reads it. */
+const formatRangeDate = (value: string) => {
+    if (!value) return '—'
+    const [y, m, d] = value.split('-').map(Number)
+    if (!y || !m || !d) return value
+    return new Date(y, m - 1, d).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })
+}
 
 const CHANNEL_OPTIONS = [
     { value: 'All', label: 'All channels' },
@@ -154,7 +168,7 @@ interface SummaryData {
     }
 }
 
-type TabType = 'Today' | 'This Week' | 'This Month' | 'This Year'
+type TabType = 'Today' | 'This Week' | 'This Month' | 'This Year' | 'Custom'
 
 /**
  * The export dialog speaks the backend's period vocabulary; the page speaks the
@@ -166,6 +180,7 @@ const EXPORT_PERIOD_BY_TAB: Record<TabType, PeriodOption> = {
     'This Week': 'week',
     'This Month': 'month',
     'This Year': 'year',
+    'Custom': 'custom',
 }
 
 const EXPORT_CHANNEL_BY_FILTER: Record<string, ChannelOption> = {
@@ -233,6 +248,20 @@ const SalesReportAdmin: React.FC = () => {
     const navState = location.state as { channel?: string; tab?: TabType; payment?: string } | null
 
     const [activeTab, setActiveTab] = useState<TabType>(navState?.tab || 'Today')
+
+    /**
+     * The custom range, as two dates the register can actually have takings for.
+     *
+     * It opens on the current month to date rather than empty, so choosing Range shows a real
+     * report straight away instead of a blank one waiting for two more clicks. Neither end is
+     * ever allowed past today — there are no future sales — and the two can never cross.
+     */
+    const todayInput = toDateInput(new Date())
+    const [rangeStart, setRangeStart] = useState<string>(() => {
+        const now = new Date()
+        return toDateInput(new Date(now.getFullYear(), now.getMonth(), 1))
+    })
+    const [rangeEnd, setRangeEnd] = useState<string>(() => toDateInput(new Date()))
     const [transactions, setTransactions] = useState<LiveTransaction[]>([])
     const [searchQuery, setSearchQuery] = useState('')
     const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -364,6 +393,27 @@ const SalesReportAdmin: React.FC = () => {
             },
             cancellations: { count: 0, refundedCount: 0, refundedAmount: 0, awaitingCount: 0, awaitingAmount: 0 },
         })
+    }
+
+    /**
+     * Keeps the two ends in order rather than refusing an out-of-order pick: dragging the start
+     * past the end carries the end with it, and the same backwards. An inverted range would just
+     * report zero takings and look like a bug.
+     */
+    const handleRangeStartChange = (value: string) => {
+        if (!value) return
+        const next = value > todayInput ? todayInput : value
+        setRangeStart(next)
+        if (next > rangeEnd) setRangeEnd(next)
+        setCurrentPage(1)
+    }
+
+    const handleRangeEndChange = (value: string) => {
+        if (!value) return
+        const next = value > todayInput ? todayInput : value
+        setRangeEnd(next)
+        if (next < rangeStart) setRangeStart(next)
+        setCurrentPage(1)
     }
 
     const handleChannelChange = (channel: string) => {
@@ -505,13 +555,39 @@ const SalesReportAdmin: React.FC = () => {
             return targetTime >= startOfYear && targetTime <= endOfToday
         }
 
+        if (tab === 'Custom') {
+            if (!rangeStart || !rangeEnd) return false
+            const [sy, sm, sd] = rangeStart.split('-').map(Number)
+            const [ey, em, ed] = rangeEnd.split('-').map(Number)
+            // Both ends are inclusive: picking one date reports that whole day.
+            const from = new Date(sy, sm - 1, sd, 0, 0, 0, 0).getTime()
+            const to = new Date(ey, em - 1, ed, 23, 59, 59, 999).getTime()
+            return targetTime >= from && targetTime <= to
+        }
+
         return true
-    }, [])
+    }, [rangeStart, rangeEnd])
+
+    /**
+     * The timeframe every request on this page asks for.
+     *
+     * The summary, the ledger and the export all have to cover exactly the same span, so the
+     * query is built once here. The backend reads `startDate`/`endDate` only when it does not
+     * recognise `tab`, which is why the custom tab is named something it will not match.
+     */
+    const periodParams = useCallback((extra: Record<string, string> = {}) => {
+        const params = new URLSearchParams({ tab: activeTab, ...extra })
+        if (activeTab === 'Custom') {
+            params.set('startDate', rangeStart)
+            params.set('endDate', rangeEnd)
+        }
+        return params
+    }, [activeTab, rangeStart, rangeEnd])
 
     const fetchSummary = useCallback(async () => {
         try {
             const authHeaders = await getAuthHeaders()
-            const res = await fetch(`${API_BASE_URL}/sales/summary?tab=${encodeURIComponent(activeTab)}`, { headers: authHeaders })
+            const res = await fetch(`${API_BASE_URL}/sales/summary?${periodParams().toString()}`, { headers: authHeaders })
             if (res.ok) {
                 const json = await res.json()
                 if (json.success && json.data) {
@@ -576,7 +652,7 @@ const SalesReportAdmin: React.FC = () => {
             try {
                 const authHeaders = await getAuthHeaders()
                 const ordersRes = await fetch(
-                    `${API_BASE_URL}/orders?limit=10000&offset=0&tab=${encodeURIComponent(activeTab)}`,
+                    `${API_BASE_URL}/orders?${periodParams({ limit: '10000', offset: '0' }).toString()}`,
                     { headers: authHeaders }
                 )
 
@@ -674,7 +750,7 @@ const SalesReportAdmin: React.FC = () => {
         } catch (err) {
             console.warn('Failed to calculate sales summary:', err)
         }
-    }, [activeTab, checkIsInSelectedPeriod])
+    }, [activeTab, periodParams, checkIsInSelectedPeriod])
 
     const fetchOrdersPage = useCallback(async () => {
         setIsLoading(true)
@@ -767,10 +843,7 @@ const SalesReportAdmin: React.FC = () => {
             // 2. Fetch backend orders matching period
             try {
                 const authHeaders = await getAuthHeaders()
-                const params = new URLSearchParams({
-                    limit: '10000',
-                    tab: activeTab,
-                })
+                const params = periodParams({ limit: '10000' })
                 let res = await fetch(`${API_BASE_URL}/orders?${params.toString()}`, { headers: authHeaders })
                 if (!res.ok) {
                     res = await fetch(`${API_BASE_URL}/user-flow/orders?limit=10000`).catch(() => res)
@@ -854,7 +927,7 @@ const SalesReportAdmin: React.FC = () => {
         } finally {
             setIsLoading(false)
         }
-    }, [currentPage, activeTab, channelFilter, paymentFilter, debouncedSearch, formatOrderRow, checkIsInSelectedPeriod])
+    }, [currentPage, activeTab, periodParams, channelFilter, paymentFilter, debouncedSearch, formatOrderRow, checkIsInSelectedPeriod])
 
     useEffect(() => {
         void fetchSummary()
@@ -918,7 +991,22 @@ const SalesReportAdmin: React.FC = () => {
         },
     ]
 
-    const activePeriodLabel = PERIOD_OPTIONS.find((o) => o.value === activeTab)?.label ?? activeTab
+    /**
+     * What the current timeframe is called wherever the page states it. A custom range names its
+     * own dates, because "range" on its own tells a reader nothing about what they are looking at.
+     */
+    const activePeriodLabel = activeTab === 'Custom'
+        ? (rangeStart === rangeEnd
+            ? formatRangeDate(rangeStart)
+            : `${formatRangeDate(rangeStart)} – ${formatRangeDate(rangeEnd)}`)
+        : (PERIOD_OPTIONS.find((o) => o.value === activeTab)?.label ?? activeTab)
+
+    /**
+     * The same timeframe set mid-sentence. The fixed tabs are sentence-cased and drop to
+     * lower case ("this month"); a range carries real dates, and lower-casing "Dec" would be
+     * wrong, so it is left exactly as written.
+     */
+    const activePeriodPhrase = activeTab === 'Custom' ? activePeriodLabel : activePeriodLabel.toLowerCase()
 
     return (
         <div className="inv-scope min-h-screen pb-16 antialiased" style={{ background: 'var(--inv-bg)' }}>
@@ -941,7 +1029,7 @@ const SalesReportAdmin: React.FC = () => {
                             </span>
                         </div>
                         <p className="inv-page-sub">
-                            {totalMatchingCount.toLocaleString()} {totalMatchingCount === 1 ? 'order' : 'orders'} · {activePeriodLabel.toLowerCase()}
+                            {totalMatchingCount.toLocaleString()} {totalMatchingCount === 1 ? 'order' : 'orders'} · {activePeriodPhrase}
                         </p>
                     </div>
 
@@ -974,13 +1062,39 @@ const SalesReportAdmin: React.FC = () => {
                     </div>
                 </div>
 
-                <div className="print:hidden">
+                <div className="print:hidden space-y-3">
                     <Segmented
                         options={PERIOD_OPTIONS}
                         value={activeTab}
                         onChange={(v) => handleTabChange(v as TabType)}
                         label="Reporting period"
                     />
+
+                    {activeTab === 'Custom' && (
+                        <div className="inv-grid-2 max-w-xl">
+                            <Field label="From" htmlFor="sales-range-start">
+                                <input
+                                    id="sales-range-start"
+                                    type="date"
+                                    className="inv-input"
+                                    value={rangeStart}
+                                    max={rangeEnd || todayInput}
+                                    onChange={(e) => handleRangeStartChange(e.target.value)}
+                                />
+                            </Field>
+                            <Field label="To" htmlFor="sales-range-end">
+                                <input
+                                    id="sales-range-end"
+                                    type="date"
+                                    className="inv-input"
+                                    value={rangeEnd}
+                                    min={rangeStart}
+                                    max={todayInput}
+                                    onChange={(e) => handleRangeEndChange(e.target.value)}
+                                />
+                            </Field>
+                        </div>
+                    )}
                 </div>
 
                 <div className="inv-stats print:hidden">
@@ -1009,7 +1123,7 @@ const SalesReportAdmin: React.FC = () => {
                     <Card className="print:hidden">
                         <CardHeader
                             title="Cancellations &amp; money returned"
-                            description={`${summaryData.cancellations.count} cancelled ${summaryData.cancellations.count === 1 ? 'order' : 'orders'} ${activePeriodLabel.toLowerCase()} — a paid-for cancellation is only closed once staff have returned the money`}
+                            description={`${summaryData.cancellations.count} cancelled ${summaryData.cancellations.count === 1 ? 'order' : 'orders'} ${activePeriodPhrase} — a paid-for cancellation is only closed once staff have returned the money`}
                         />
                         <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2">
                             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5">
@@ -1060,7 +1174,7 @@ const SalesReportAdmin: React.FC = () => {
                         <p className="text-sm text-slate-600">Open 24/7</p>
                         <p className="text-sm font-semibold text-slate-800 mt-2">SALES SUMMARY AUDIT REPORT</p>
                         <p className="text-xs text-slate-500">
-                            Period: {activeTab.toUpperCase()} | Generated: {new Date().toLocaleString()}
+                            Period: {activePeriodLabel.toUpperCase()} | Generated: {new Date().toLocaleString()}
                         </p>
                         <div className="border-t border-dashed border-slate-300 my-4"></div>
                     </div>
@@ -1068,7 +1182,7 @@ const SalesReportAdmin: React.FC = () => {
                     <Card>
                         <CardHeader
                             title="Transaction register"
-                            description={`Audited ledger records for ${activePeriodLabel.toLowerCase()}`}
+                            description={`Audited ledger records for ${activePeriodPhrase}`}
                         />
 
                         <Toolbar className="print:hidden">
@@ -1129,7 +1243,7 @@ const SalesReportAdmin: React.FC = () => {
                                                 <EmptyState
                                                     icon="doc"
                                                     title="No transactions in this view"
-                                                    description={`Nothing matches ${activePeriodLabel.toLowerCase()} with the current channel, payment and search filters.`}
+                                                    description={`Nothing matches ${activePeriodPhrase} with the current channel, payment and search filters.`}
                                                     action={
                                                         (channelFilter !== 'All' || paymentFilter !== 'All' || searchQuery) && (
                                                             <Button
@@ -1838,6 +1952,8 @@ const SalesReportAdmin: React.FC = () => {
                 onClose={() => setIsExportModalOpen(false)}
                 isAdmin={isAdmin}
                 defaultPeriod={EXPORT_PERIOD_BY_TAB[activeTab]}
+                defaultStartDate={activeTab === 'Custom' ? rangeStart : undefined}
+                defaultEndDate={activeTab === 'Custom' ? rangeEnd : undefined}
                 defaultChannel={EXPORT_CHANNEL_BY_FILTER[channelFilter] ?? 'all'}
             />
 

@@ -1,19 +1,25 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Footer from '../components/Footer';
-import Platter3DCard from '../components/Platter3DCard';
+import Platter3DCard, { type HeroDish } from '../components/Platter3DCard';
 import BrandLogo from '../components/BrandLogo';
 import { ProductImage } from '../components/ProductImage';
 import { useProductImages } from '../utils/useProductImages';
 import { useMenuPrices } from '../utils/menuPriceManager';
 import { getActiveUser, getEmployeeWorkModule } from '../cryptography/cryptoSession';
+import { useBestsellers } from '../utils/useBestsellers';
+import { isFoodDish } from '../utils/productClassification';
 
-// Assets
-import seafoodBilaoImg from '../assets/seafood_bilao.png';
 
-interface MagazinePromoConfig {
-  id: string;
-  badge: string;
+/**
+ * Hand-written tasting notes for the dishes we have photographed and written up.
+ *
+ * This is copy, not a running order. Which dishes appear on the shelf, and in what order, is
+ * decided by `useBestsellers` from real order history — a dish with no note here still earns its
+ * slide and simply shows its own menu description instead. The notes are keyed by product id so
+ * they follow a dish up and down the ranking.
+ */
+interface EditorialNote {
   subheading: string;
   tastingNotes: string;
   serves: string;
@@ -21,61 +27,76 @@ interface MagazinePromoConfig {
   highlights: string[];
 }
 
-const MAGAZINE_PROMOS: MagazinePromoConfig[] = [
-  {
-    id: 'mixed-seafoods-bowl-699',
-    badge: 'No. 1 Bestseller',
+const EDITORIAL_NOTES: Record<string, EditorialNote> = {
+  'mixed-seafoods-bowl-699': {
     subheading: 'The Iconic Coastal Cajun Boil',
     tastingNotes: 'An abundance of wild mud crabs, plump tiger prawns, and sea mussels drenched in our signature garlic-cajun reduction. Cooked fresh upon order with sweet Batangas corn.',
     serves: '2 to 3 Persons',
     flavorProfile: 'Aromatic Roasted Garlic & Mild Cajun Spice',
     highlights: ['Wild Mud Crabs', 'Plump Tiger Prawns', 'Sweet Batangas Corn', 'Signature Cajun Sauce'],
   },
-  {
-    id: 'all-shrimp-tray-1099',
-    badge: 'Chef’s Signature',
+  'all-shrimp-tray-1099': {
     subheading: 'Pure Tiger Prawn Indulgence',
     tastingNotes: 'Over a kilogram of succulent tiger prawns bathed in golden clarified butter and minced native garlic. Designed specifically for gatherings and shrimp lovers.',
     serves: '4 to 6 Persons',
     flavorProfile: 'Rich Golden Garlic Butter Glaze',
     highlights: ['100% Tiger Prawns', 'Clarified Butter Reduction', 'Party Celebration Tray', 'Peeled-to-Dip Ease'],
   },
-  {
-    id: 'mixed-seafoods-tray-1199',
-    badge: 'The Grand Fiesta Bilao',
+  'mixed-seafoods-tray-1199': {
     subheading: 'The Ultimate Filipino Celebration Platter',
     tastingNotes: 'Our grandest presentation on an authentic woven bamboo bilao. Loaded to the brim with giant crabs, jumbo prawns, clams, and sweet corn. The undisputed centerpiece for any feast.',
     serves: '6 to 8 Persons',
     flavorProfile: 'Special House Bilao Seasoning',
     highlights: ['Giant Coastal Crabs', 'Whole Bamboo Bilao Platter', 'Thermal Heat Packaging', 'Complimentary Garlic Dip'],
   },
-  {
-    id: 'all-shrimp-alacarte-199',
-    badge: 'Solo Delicacy',
+  'all-shrimp-alacarte-199': {
     subheading: 'Gourmet Sautéed Prawns for One',
     tastingNotes: 'A satisfying solo portion of succulent prawns tossed vigorously in our savory garlic butter glaze. Perfect for lunch pairings or quick late-night seafood cravings.',
     serves: 'Solo Delight (1 Person)',
     flavorProfile: 'Garlic Butter Glazed Prawns',
     highlights: ['Solo Friendly', 'Rapid Wok Sautéed', 'Pairs with Garlic Rice', 'Crispy Golden Tail'],
   },
-  {
-    id: 'cucumber-lemonade-big-50',
-    badge: 'Artisan Refresher',
-    subheading: 'Cold-Pressed Citrus Palate Cleanser',
-    tastingNotes: 'Crisp, garden-fresh cucumber slices blended with freshly squeezed lemons and cane nectar. Crafted intentionally to balance out the rich, savory garlic sauces of our seafood.',
-    serves: '22oz Jumbo Cup',
-    flavorProfile: 'Crisp Cucumber & Zesty Calamansi Lemonade',
-    highlights: ['Cold-Pressed Cucumber', 'Freshly Squeezed Citrus', 'Zero Artificial Flavors', 'Ice Cold Refreshment'],
+  'all-shrimp-bowl-699': {
+    subheading: 'The Sharing Bowl of Garlic Butter Prawns',
+    tastingNotes: 'A deep bowl heaped with whole tiger prawns and ladled over with the rich garlic butter they were cooked in. Built for a table that wants to keep reaching back in.',
+    serves: '2 to 3 Persons',
+    flavorProfile: 'Deep Garlic Butter & Mild Cajun',
+    highlights: ['Whole Tiger Prawns', 'Extra Sauce to Spoon', 'Sharing Portion', 'Pairs with Garlic Rice'],
   },
-  {
-    id: 'chicken-pastil-35',
-    badge: 'Southern Heritage',
+  'mixed-seafoods-alacarte-99': {
+    subheading: 'The Mini Medley Starter',
+    tastingNotes: 'A compact sampler of everything the boil does best — crab, prawn, mussels, and sweet corn in one portion. The easiest way to meet the menu for the first time.',
+    serves: 'Solo Delight (1 Person)',
+    flavorProfile: 'Signature Garlic-Cajun Reduction',
+    highlights: ['Crab, Prawn & Mussels', 'Sweet Corn', 'First-Timer Portion', 'Budget-Friendly Value'],
+  },
+  'chicken-pastil-35': {
     subheading: 'Authentic Mindanao-Style Kagikit',
     tastingNotes: 'Tender shredded chicken slow-simmered for four hours in native ginger, garlic, and annatto aromatics. A hearty, flavorful staple wrapped hot and ready to savor.',
     serves: 'Hearty Solo Meal',
     flavorProfile: 'Savory Slow-Simmered Native Spices',
     highlights: ['4-Hour Slow Simmer', 'Mindanao Kagikit Recipe', 'Steamed Rice Pairing', 'Budget-Friendly Value'],
   },
+};
+
+/** How many plates the editorial spread holds. */
+const SHELF_SIZE = 6;
+
+/** How many of the top dishes the hero platter turns through. */
+const HERO_PLATTER_SIZE = 3;
+
+/**
+ * The shelf shown when the bestseller endpoint cannot be reached — our own pick of dishes, in our
+ * own order, so a visitor on a flaky connection still sees a storefront rather than a blank band.
+ * Food only, by the same rule the server applies.
+ */
+const FALLBACK_SHELF_IDS = [
+  'mixed-seafoods-bowl-699',
+  'all-shrimp-tray-1099',
+  'mixed-seafoods-tray-1199',
+  'all-shrimp-bowl-699',
+  'all-shrimp-alacarte-199',
+  'chicken-pastil-35',
 ];
 
 const FAQ_LIST = [
@@ -116,38 +137,121 @@ export const LandingPage: React.FC = () => {
   const { menuItems } = useProductImages();
   const { getEffectivePrice } = useMenuPrices();
 
+  // Who the bestsellers are is decided from real order frequency, dishes only.
+  const { bestsellers } = useBestsellers(SHELF_SIZE);
+
   // Slideable Magazine State
   const [activeSlide, setActiveSlide] = useState(0);
   const [isSlidePaused, setIsSlidePaused] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
 
+  /**
+   * The shelf, ordered by how often guests actually order each dish.
+   *
+   * The server decides the ranking and the eligibility — it counts how many separate orders each
+   * dish appeared in and keeps drinks and add-ons out of the running. This only dresses the result:
+   * the dish's live catalog image and any price override it carries, plus our tasting notes where
+   * we have written them. Nothing here re-sorts or re-filters, so what a visitor reads is what the
+   * order history says.
+   */
   const magazineItems = useMemo(() => {
-    return MAGAZINE_PROMOS.map((promo) => {
-      const product = menuItems.find((m) => m.id === promo.id);
-      if (!product) return null;
-      const effectivePrice = getEffectivePrice(product.id, product.price);
+    const catalogById = new Map(menuItems.map((item) => [item.id, item]));
+
+    // Rank the real history when we have it; otherwise fall back to our own curated shelf, with
+    // every count left at zero so nothing claims a bestseller badge it has not earned.
+    const ranked: Array<{
+      id: string;
+      name: string;
+      description: string;
+      category: string;
+      image: string;
+      price: number;
+      rank: number;
+      orderCount: number;
+      unitsSold: number;
+    }> = bestsellers.length > 0
+      ? bestsellers.map((dish) => ({
+          id: dish.id,
+          name: dish.name,
+          description: dish.description || '',
+          category: dish.category || 'Seafoods',
+          image: dish.image || '',
+          price: dish.price,
+          rank: dish.rank,
+          orderCount: dish.orderCount,
+          unitsSold: dish.unitsSold,
+        }))
+      : FALLBACK_SHELF_IDS
+          .map((id) => catalogById.get(id))
+          .filter((product): product is NonNullable<typeof product> => !!product && isFoodDish(product))
+          .map((product, index) => ({
+            id: product.id,
+            name: product.name,
+            description: product.description || '',
+            category: product.category || 'Seafoods',
+            image: product.image || '',
+            price: product.price,
+            rank: index + 1,
+            orderCount: 0,
+            unitsSold: 0,
+          }));
+
+    return ranked.map((dish) => {
+      // The catalog carries the live image and its bundled offline fallback; the ranking payload
+      // carries only a URL, so prefer the catalog entry wherever the dish is one we ship with.
+      const catalogEntry = catalogById.get(dish.id);
+      const note = EDITORIAL_NOTES[dish.id];
+
       return {
-        ...product,
-        effectivePrice,
-        badge: promo.badge,
-        subheading: promo.subheading,
-        tastingNotes: promo.tastingNotes,
-        serves: promo.serves,
-        flavorProfile: promo.flavorProfile,
-        highlights: promo.highlights,
+        id: dish.id,
+        name: dish.name,
+        category: dish.category,
+        image: catalogEntry?.image || dish.image,
+        bundledImage: catalogEntry?.bundledImage,
+        effectivePrice: getEffectivePrice(dish.id, catalogEntry?.price ?? dish.price),
+        rank: dish.rank,
+        orderCount: dish.orderCount,
+        unitsSold: dish.unitsSold,
+        // A dish only gets called a bestseller once the orders say so. A dish still waiting for
+        // its first order is on the shelf because we put it there, and says exactly that.
+        badge: dish.orderCount > 0
+          ? (dish.rank === 1 ? 'No. 1 Bestseller' : `No. ${dish.rank} Most Ordered`)
+          : 'Our Pick',
+        // Left undefined without a write-up: the category already sits above the dish name, and
+        // repeating it as a subheading reads like a glitch.
+        subheading: note?.subheading,
+        // Our write-up where we have one, the dish's own menu description otherwise.
+        tastingNotes: note?.tastingNotes || dish.description,
+        // Left undefined for dishes we have not written up, so the spread drops the row rather
+        // than inventing a portion size or a flavour note for it.
+        serves: note?.serves,
+        flavorProfile: note?.flavorProfile,
+        highlights: note?.highlights,
       };
-    }).filter(Boolean) as (typeof menuItems[0] & {
-      effectivePrice: number;
-      badge: string;
-      subheading: string;
-      tastingNotes: string;
-      serves: string;
-      flavorProfile: string;
-      highlights: string[];
-    })[];
-  }, [menuItems, getEffectivePrice]);
+    });
+  }, [bestsellers, menuItems, getEffectivePrice]);
+
+  // The hero platter shows only the genuine top of the ranking, not the whole shelf.
+  const heroDishes = useMemo<HeroDish[]>(
+    () => magazineItems.slice(0, HERO_PLATTER_SIZE).map((item) => ({
+      id: item.id,
+      name: item.name,
+      image: item.image,
+      bundledImage: item.bundledImage,
+      price: item.effectivePrice,
+      category: item.category,
+      rank: item.rank,
+      orderCount: item.orderCount,
+    })),
+    [magazineItems],
+  );
 
   const totalSlides = magazineItems.length;
+
+  // The shelf is re-ranked once the order history arrives, so an index parked on a longer list
+  // would otherwise point past the end of a shorter one. Clamped on read rather than corrected in
+  // state, so a shrinking shelf never renders a blank slide for one frame.
+  const currentSlide = totalSlides === 0 ? 0 : Math.min(activeSlide, totalSlides - 1);
 
   const nextSlide = useCallback(() => {
     if (totalSlides === 0) return;
@@ -540,16 +644,9 @@ export const LandingPage: React.FC = () => {
 
             {/* Right Hero Visual Column (Desktop & Large Screens only; hidden on mobile view) */}
             <div className="hidden lg:block lg:col-span-5">
-              <Platter3DCard
-                image={seafoodBilaoImg}
-                title="Seafood Bilao Supreme"
-                description="Mud Crabs, Plump Tiger Prawns, Tahong, Sweet Corn & Annatto Garlic Rice"
-                price={1890}
-                serves="Serves 4 to 6 Persons"
-                tag1="Signature Feast"
-                tag2="Bestseller"
-                orderLink="/customer"
-              />
+              {/* The platter carries the real top of the ranking and turns through it, so the
+                  "Bestseller" badge here and the shelf below always name the same dish. */}
+              <Platter3DCard dishes={heroDishes} />
             </div>
           </div>
         </div>
@@ -624,8 +721,6 @@ export const LandingPage: React.FC = () => {
       <section
         id="featured"
         className="py-20 sm:py-24 bg-white border-t border-slate-200"
-        onMouseEnter={() => setIsSlidePaused(true)}
-        onMouseLeave={() => setIsSlidePaused(false)}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl mb-10 sm:mb-14">
@@ -633,13 +728,20 @@ export const LandingPage: React.FC = () => {
               The Seafood Chronicle
             </h2>
             <p className="mt-5 text-base sm:text-lg text-slate-600 leading-relaxed">
-              Six plates we are known for, photographed as they leave the kitchen. Dawn-sourced
-              coastal catch, boiled to order, served the way we would serve our own table.
+              Our most-ordered dishes, ranked by how often guests actually order them — not by what
+              we would like to sell. Photographed as they leave the kitchen, dawn-sourced and boiled
+              to order.
             </p>
           </div>
 
+          {/* Hovering the spread or its strip holds the current plate; the rest of the section is
+              just page, and resting a cursor there should not stop the rotation. */}
+          <div
+            onMouseEnter={() => setIsSlidePaused(true)}
+            onMouseLeave={() => setIsSlidePaused(false)}
+          >
           {magazineItems.length > 0 && (() => {
-            const current = magazineItems[activeSlide] || magazineItems[0];
+            const current = magazineItems[currentSlide] || magazineItems[0];
             return (
               <div
                 onTouchStart={handleTouchStart}
@@ -649,7 +751,7 @@ export const LandingPage: React.FC = () => {
                 {/* How long this plate stays on screen */}
                 <div className="h-[3px] w-full bg-white/10">
                   <div
-                    key={activeSlide}
+                    key={currentSlide}
                     data-paused={isSlidePaused}
                     className="sfz-spread-timer h-full w-full bg-orange-500"
                   />
@@ -719,30 +821,49 @@ export const LandingPage: React.FC = () => {
                         <h3 className="text-[2rem] sm:text-[2.6rem] lg:text-[2.9rem] font-black leading-[0.98] tracking-[-0.035em] text-white text-balance">
                           {current.name}
                         </h3>
-                        <p className="mt-2.5 text-base sm:text-lg font-medium leading-snug text-orange-200/90">
-                          {current.subheading}
-                        </p>
+                        {current.subheading && (
+                          <p className="mt-2.5 text-base sm:text-lg font-medium leading-snug text-orange-200/90">
+                            {current.subheading}
+                          </p>
+                        )}
                       </div>
 
                       <p className="mt-6 text-sm sm:text-[15px] leading-relaxed text-slate-300">
                         {current.tastingNotes}
                       </p>
 
-                      <dl className="mt-7 border-t border-white/10 text-sm">
-                        <div className="flex flex-col gap-1 border-b border-white/10 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                          <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Serves</dt>
-                          <dd className="font-semibold text-white sm:text-right">{current.serves}</dd>
-                        </div>
-                        <div className="flex flex-col gap-1 border-b border-white/10 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                          <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Flavor</dt>
-                          <dd className="font-semibold text-white sm:text-right">{current.flavorProfile}</dd>
-                        </div>
-                        <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                          <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Highlights</dt>
-                          <dd className="font-medium leading-relaxed text-slate-300 sm:text-right">
-                            {current.highlights.join(' · ')}
-                          </dd>
-                        </div>
+                      {/* Only the rows we can actually answer for this dish. A plate we have not
+                          written up still earns its slide on order count alone. */}
+                      <dl className="mt-7 border-t border-white/10 text-sm [&>div:last-child]:border-b-0">
+                        {current.orderCount > 0 && (
+                          <div className="flex flex-col gap-1 border-b border-white/10 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                            <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Ordered</dt>
+                            <dd className="font-semibold text-white tabular-nums sm:text-right">
+                              {current.orderCount.toLocaleString()} {current.orderCount === 1 ? 'time' : 'times'}
+                              <span className="text-slate-400"> · {current.unitsSold.toLocaleString()} served</span>
+                            </dd>
+                          </div>
+                        )}
+                        {current.serves && (
+                          <div className="flex flex-col gap-1 border-b border-white/10 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                            <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Serves</dt>
+                            <dd className="font-semibold text-white sm:text-right">{current.serves}</dd>
+                          </div>
+                        )}
+                        {current.flavorProfile && (
+                          <div className="flex flex-col gap-1 border-b border-white/10 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                            <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Flavor</dt>
+                            <dd className="font-semibold text-white sm:text-right">{current.flavorProfile}</dd>
+                          </div>
+                        )}
+                        {current.highlights && current.highlights.length > 0 && (
+                          <div className="flex flex-col gap-1 border-b border-white/10 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                            <dt className="shrink-0 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Highlights</dt>
+                            <dd className="font-medium leading-relaxed text-slate-300 sm:text-right">
+                              {current.highlights.join(' · ')}
+                            </dd>
+                          </div>
+                        )}
                       </dl>
                     </div>
 
@@ -775,7 +896,7 @@ export const LandingPage: React.FC = () => {
           {/* Jump to any plate */}
           <div className="mt-6 grid grid-cols-3 gap-2.5 sm:gap-3 lg:grid-cols-6">
             {magazineItems.map((item, idx) => {
-              const isActive = activeSlide === idx;
+              const isActive = currentSlide === idx;
               return (
                 <button
                   key={item.id}
@@ -796,6 +917,13 @@ export const LandingPage: React.FC = () => {
                       }`}
                     />
                   </div>
+                  {/* Standing across the whole food menu, so the strip reads as a ranking and not
+                      merely as a row of pictures. */}
+                  {item.orderCount > 0 && (
+                    <span className="absolute left-2 top-2 z-10 rounded-full bg-slate-900/85 px-2 py-0.5 text-[10px] font-black tabular-nums text-white shadow-sm">
+                      #{item.rank}
+                    </span>
+                  )}
                   <div className="bg-white px-3 py-2.5">
                     <p className="truncate text-xs font-bold text-slate-900">{item.name}</p>
                     <p className={`mt-0.5 text-xs font-black tabular-nums ${isActive ? 'text-orange-600' : 'text-slate-500'}`}>
@@ -805,6 +933,7 @@ export const LandingPage: React.FC = () => {
                 </button>
               );
             })}
+          </div>
           </div>
         </div>
       </section>

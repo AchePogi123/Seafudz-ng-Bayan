@@ -11,6 +11,7 @@ import {
 import { requireActiveAdmin, requireAuth, requireRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { validateAndNormalizeProductImage } from '../utils/validateProductImage.js';
 import { getMenuServings, checkCartStock, withTransaction, broadcastInventoryChange } from '../services/inventoryService.js';
+import { isFoodDish } from '../utils/productClassification.js';
 import { realtimeEmitter } from '../utils/realtimeEvents.js';
 
 const router = Router();
@@ -119,6 +120,136 @@ router.get('/menu', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to retrieve menu items from database',
+      error: error.message,
+    });
+  }
+});
+
+/**
+ * GET /api/menu/bestsellers - the dishes guests actually order most often.
+ *
+ * "Bestseller" here means frequency, not money: how many separate orders a dish has appeared in.
+ * A ₱35 pastil ordered forty times outranks a ₱1,199 tray ordered twice, which is what a guest
+ * reading the storefront wants to know — what everyone else keeps ordering.
+ *
+ * Three things shape the count:
+ *  - Only dishes. Drinks and add-ons are excluded (see isFoodDish); a cup of rice rides along
+ *    with nearly every platter and would otherwise top the list permanently.
+ *  - Only orders that happened. Cancelled and rejected orders, and the individual lines inside
+ *    an order that were refunded, replaced or dropped for stock, are not demand.
+ *  - Dishes are counted by name, not row. The catalog carries historical duplicates of the same
+ *    dish under two ids (`item-010` and `fried-noodles-35`), and their sales are one dish's sales.
+ *
+ * Shelf is padded with unsold dishes so a fresh install still renders a full storefront; those
+ * come back with orderCount 0, which is the caller's cue not to badge them as a bestseller.
+ *
+ * Public: the landing page is read by signed-out visitors.
+ */
+const LEGACY_PRODUCT_ID_PATTERN = /^item-\d+$/i;
+
+router.get('/menu/bestsellers', async (req, res) => {
+  try {
+    const limitParam = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 50) : 6;
+
+    const daysParam = Number.parseInt(String(req.query.days ?? ''), 10);
+    const days = Number.isFinite(daysParam) && daysParam > 0 ? Math.min(daysParam, 3650) : null;
+
+    // An order in any of these never fed anybody, so it is not demand.
+    const deadOrderStatuses = ['CANCELLED', 'KITCHEN_REJECTED', 'RECEIPT_REJECTED', 'OUT_OF_STOCK'];
+
+    const params = [deadOrderStatuses];
+    const windowFilter = days ? ` AND o.created_at >= NOW() - ($2::int * INTERVAL '1 day')` : '';
+    if (days) params.push(days);
+
+    const sql = `
+      WITH sold AS (
+        SELECT
+          LOWER(TRIM(p.name)) AS name_key,
+          oi.order_id,
+          oi.quantity,
+          o.created_at
+        FROM order_items oi
+        JOIN orders o ON o.id = oi.order_id
+        JOIN products p ON p.id = oi.product_id
+        WHERE UPPER(COALESCE(oi.item_status, 'ACTIVE')) = 'ACTIVE'
+          AND UPPER(COALESCE(o.status, '')) <> ALL ($1::text[])
+          ${windowFilter}
+      ),
+      tally AS (
+        SELECT
+          name_key,
+          COUNT(DISTINCT order_id)::int AS order_count,
+          COALESCE(SUM(quantity), 0)::int AS units_sold,
+          MAX(created_at) AS last_ordered_at
+        FROM sold
+        GROUP BY name_key
+      )
+      SELECT
+        p.*,
+        c.name AS category,
+        COALESCE(t.order_count, 0)::int AS order_count,
+        COALESCE(t.units_sold, 0)::int AS units_sold,
+        t.last_ordered_at
+      FROM products p
+      LEFT JOIN categories c ON c.id = p.category_id
+      LEFT JOIN tally t ON t.name_key = LOWER(TRIM(p.name))
+      WHERE p.is_active = TRUE
+      ORDER BY
+        COALESCE(t.order_count, 0) DESC,
+        COALESCE(t.units_sold, 0) DESC,
+        p.price DESC,
+        p.name ASC
+    `;
+
+    const { rows } = await query(sql, params);
+
+    // One entry per dish, and only dishes a guest can actually order.
+    //
+    // The catalog still carries its pre-migration rows under `item-NNN` ids. The storefront drops
+    // those ids outright, so featuring one would put a dish on the shelf that the menu behind the
+    // "Order this dish" button does not carry. Their sales are not lost: the tally above is keyed
+    // on the dish name, so a legacy row's orders are already credited to the named row that
+    // replaced it.
+    const byDish = new Map();
+    for (const row of rows) {
+      if (LEGACY_PRODUCT_ID_PATTERN.test(String(row.id))) continue;
+      if (!isFoodDish({ name: row.name, category: row.category })) continue;
+
+      // Rows arrive best-selling first, so the first id seen for a name is the one to keep.
+      const nameKey = String(row.name || '').trim().toLowerCase();
+      if (byDish.has(nameKey)) continue;
+      byDish.set(nameKey, row);
+    }
+
+    const data = [...byDish.values()]
+      .slice(0, limit)
+      .map((row, index) => ({
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        price: Number(row.price) || 0,
+        category: row.category,
+        image: getProductImageUrl(row.image),
+        isAvailable: row.is_available,
+        rank: index + 1,
+        orderCount: row.order_count,
+        unitsSold: row.units_sold,
+        lastOrderedAt: row.last_ordered_at,
+      }));
+
+    return res.status(200).json({
+      success: true,
+      count: data.length,
+      rankedBy: 'order_frequency',
+      windowDays: days,
+      data,
+    });
+  } catch (error) {
+    console.error('Error ranking bestselling dishes:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to rank bestselling dishes',
       error: error.message,
     });
   }

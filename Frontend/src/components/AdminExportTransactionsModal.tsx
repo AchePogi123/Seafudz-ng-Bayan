@@ -14,6 +14,9 @@ interface AdminExportTransactionsModalProps {
   defaultPeriod?: PeriodOption
   /** Channel the Sales Management page is currently filtered to. */
   defaultChannel?: ChannelOption
+  /** When the page is on a custom range, the range it is showing, so an export matches it. */
+  defaultStartDate?: string
+  defaultEndDate?: string
 }
 
 const PERIOD_LABELS: Record<PeriodOption, string> = {
@@ -31,6 +34,8 @@ export const AdminExportTransactionsModal: React.FC<AdminExportTransactionsModal
   isAdmin,
   defaultPeriod = 'all',
   defaultChannel = 'all',
+  defaultStartDate = '',
+  defaultEndDate = '',
 }) => {
   const [period, setPeriod] = useState<PeriodOption>(defaultPeriod)
   const [channel, setChannel] = useState<ChannelOption>(defaultChannel)
@@ -93,11 +98,11 @@ export const AdminExportTransactionsModal: React.FC<AdminExportTransactionsModal
     if (!isOpen) return
     setPeriod(defaultPeriod)
     setChannel(defaultChannel)
-    setStartDate('')
-    setEndDate('')
+    setStartDate(defaultStartDate)
+    setEndDate(defaultEndDate)
     setShowScopeOverride(false)
     setNotification(null)
-  }, [isOpen, defaultPeriod, defaultChannel])
+  }, [isOpen, defaultPeriod, defaultChannel, defaultStartDate, defaultEndDate])
 
   useEffect(() => {
     if (isOpen) {
